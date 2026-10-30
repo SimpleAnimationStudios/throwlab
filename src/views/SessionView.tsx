@@ -1,0 +1,297 @@
+import { Activity, ArrowLeft, Crosshair, Download, Eraser, Footprints, GitCompareArrows, Info, MousePointerClick, Radar, Sparkles, Target, Trash2, Wand2 } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { buildAnalysis, rebuildBall } from '../analysis/analyze';
+import { normalizePath } from '../analysis/compare';
+import { phaseAt } from '../analysis/phases';
+import { nearestIndex } from '../analysis/signal';
+import { Analysis, BallPoint, Handedness, PHASE_META, PHASE_ORDER, SessionRecord } from '../analysis/types';
+import { PathPlot } from '../components/PathPlot';
+import { PhaseTable } from '../components/PhaseTable';
+import { Stage, StageHandle } from '../components/Stage';
+import { Timeline } from '../components/Timeline';
+import { Transport } from '../components/Transport';
+import { ConfBadge, Empty, useToast } from '../components/ui';
+import { runBallTracking } from '../lib/ballRunner';
+import { exportSessionJSON } from '../lib/exporters';
+import { fmtNum, fmtSigned } from '../lib/format';
+import { Settings } from '../lib/settings';
+import { useClock, useTransportKeys } from '../lib/useClock';
+import { downloadBlob, loadVideo } from '../lib/video';
+import { useStore } from '../store';
+import { slug } from './LibraryView';
+
+type Tab = 'phases' | 'ball' | 'metrics';
+
+export function SessionView({ id }: { id: string }) {
+  const { sessions, loaded, go } = useStore();
+  const rec = sessions.find((s) => s.id === id);
+  if (!loaded) return <div className="row" style={{ padding: 40, justifyContent: 'center' }}><div className="spinner" /></div>;
+  if (!rec) return <div className="card"><Empty icon={<Info size={24} />} title="Clip not found" actions={<button className="btn" onClick={() => go({ name: 'library' })}>Back to library</button>}>It may have been deleted.</Empty></div>;
+  if (!rec.analysis) return <div className="card"><Empty icon={<Wand2 size={24} />} title="Not analyzed yet" actions={<button className="btn primary" onClick={() => go({ name: 'process', id })}>Analyze now</button>}>This clip hasn't been analyzed.</Empty></div>;
+  return <SessionInner key={rec.id} rec={rec} />;
+}
+
+function SessionInner({ rec: initial }: { rec: SessionRecord }) {
+  const { go, save, settings, setSettings, setHelpOpen } = useStore();
+  const toast = useToast();
+  const [rec, setRec] = useState(initial);
+  const a = rec.analysis!;
+  const clock = useClock([0, a.durationMs - 1000 / a.fps], 1000 / a.fps, a.events.release);
+  const [tab, setTab] = useState<Tab>('phases');
+  const [edit, setEdit] = useState(false);
+  const [tracking, setTracking] = useState<number | null>(null);
+  const stageRef = useRef<StageHandle>(null);
+  const overlays = settings.overlays;
+  const setOv = (k: keyof Settings['overlays']) => setSettings({ overlays: { ...overlays, [k]: !overlays[k] } });
+  const accent = rec.kind === 'reference' ? '#ff9f43' : '#3de0ff';
+  const canEditBall = !rec.isDemo && !!rec.video;
+
+  const persist = async (next: Analysis) => {
+    const r = { ...rec, analysis: { ...next } };
+    setRec(r);
+    await save(r);
+  };
+
+  useTransportKeys(clock, {
+    r: () => clock.seek(a.events.release), R: () => clock.seek(a.events.release),
+    s: () => setOv('skeleton'), b: () => setOv('ball'), a: () => setOv('angles'),
+    e: () => { if (canEditBall) { setEdit((x) => !x); setTab('ball'); } },
+    ...Object.fromEntries(PHASE_ORDER.map((_k, i) => [String(i + 1), () => clock.seek(a.phases[i].start)])),
+  });
+
+  const cur = phaseAt(a.phases, clock.time);
+  const frameIdx = nearestIndex(a.frames.map((f) => f.t), clock.time);
+  const path = useMemo(() => normalizePath(a), [a]);
+
+  const onTap = async (t: number, x: number, y: number) => {
+    const manual: BallPoint[] = [...a.ballManual.filter((p) => Math.abs(p.t - t) > 1), { t, x, y, conf: 1, source: 'manual' as const }].sort((p, q) => p.t - q.t);
+    await persist(rebuildBall({ ...a, ballManual: manual }));
+    clock.step(1);
+  };
+
+  const track = async (fromManual: boolean) => {
+    if (!rec.video) return;
+    setTracking(0);
+    let v: HTMLVideoElement | null = null;
+    try {
+      v = await loadVideo(rec.video);
+      const seed = fromManual ? [...a.ballManual].filter((p) => p.t >= a.events.release).pop() ?? [...a.ballManual].pop() : undefined;
+      if (fromManual && !seed) { toast('Tap the ball on a frame after release first', 'err'); return; }
+      const res = await runBallTracking(v, a, seed ? { t: seed.t, x: seed.x, y: seed.y } : undefined, (f) => setTracking(f));
+      const keep = a.ballAuto.filter((p) => p.t <= res.startT);
+      const next = rebuildBall({ ...a, ballAuto: [...(seed ? keep : []), ...res.points], ballColor: res.color ?? a.ballColor });
+      await persist(next);
+      const n = res.points.filter((p) => p.source === 'auto').length;
+      toast(n ? `Tracked ${n} ball positions` : 'Could not follow the ball — add more taps', n ? 'ok' : 'err');
+    } catch (e: any) {
+      toast(`Tracking failed: ${e?.message ?? e}`, 'err');
+    } finally {
+      setTracking(null);
+      if (v) URL.revokeObjectURL(v.src);
+    }
+  };
+
+  const setHand = async (h: Handedness) => {
+    const next = buildAnalysis(a.frames, { width: a.width, height: a.height, fps: a.fps }, { handedness: h, ballManual: a.ballManual });
+    await persist(next);
+    toast(`Re-analyzed as ${h}-handed`);
+  };
+
+  const timeLabel = (
+    <>t <b>{(clock.time / 1000).toFixed(3)}</b>s · frame <b>{frameIdx + 1}</b>/{a.frames.length} · rel <b>{fmtSigned(clock.time - a.events.release, 0)}</b> ms</>
+  );
+  const ev = a.events;
+  const events = [
+    { k: 'Motion start', t: ev.motionStart, icon: <Activity size={14} /> },
+    { k: 'Stride start', t: ev.strideStart, icon: <Footprints size={14} /> },
+    { k: 'Foot plant', t: ev.footPlant, icon: <Footprints size={14} /> },
+    { k: 'Max layback', t: ev.maxLayback, icon: <Radar size={14} /> },
+    { k: 'Release', t: ev.release, icon: <Target size={14} /> },
+    { k: 'Follow-through end', t: ev.followEnd, icon: <Sparkles size={14} /> },
+  ];
+  const bm = a.ballMetrics;
+  const flightConf = bm.flightPoints ? bm.flightConfidence : 0;
+
+  return (
+    <div className="fade-in">
+      <div className="session-top">
+        <button className="btn ghost icon" onClick={() => go({ name: 'library', tab: rec.kind })} aria-label="Back"><ArrowLeft size={18} /></button>
+        <div className="grow" style={{ minWidth: 200 }}>
+          <h1 className="title">{rec.name}</h1>
+          <div className="row wrap" style={{ gap: 6, marginTop: 4 }}>
+            {rec.isDemo && <span className="badge demo">DEMO DATA · synthetic</span>}
+            {rec.kind === 'reference' ? <span className="badge ref">Reference</span> : <span className="badge user">My throw</span>}
+            <span className="badge">{a.fps} fps</span>
+            <span className="badge">{a.handedness === 'right' ? 'Right' : 'Left'}-handed</span>
+            <span className="badge" title="Share of frames with a detected pose">Pose {Math.round(a.detectionRate * 100)}%</span>
+          </div>
+        </div>
+        <div className="row wrap">
+          <select className="select" style={{ width: 150, height: 34 }} value={a.handedness} onChange={(e) => setHand(e.target.value as Handedness)} aria-label="Throwing hand" title="Override throwing hand and re-run phase detection">
+            <option value="right">Right-handed</option><option value="left">Left-handed</option>
+          </select>
+          <button className="btn" onClick={() => downloadBlob(exportSessionJSON(rec), `${slug(rec.name)}.throwlab.json`)}><Download size={15} />JSON</button>
+          <button className="btn primary" onClick={() => go(rec.kind === 'reference' ? { name: 'compare', b: rec.id } : { name: 'compare', a: rec.id, b: settings.activeReferenceId ?? undefined })}><GitCompareArrows size={15} />Compare</button>
+        </div>
+      </div>
+
+      <div className="session">
+        <div style={{ minWidth: 0 }}>
+          <div className="stage-wrap">
+            <Stage ref={stageRef} analysis={a} video={rec.video} isDemo={rec.isDemo} time={clock.time} playing={clock.playing} rate={clock.rate}
+              overlays={overlays} accent={accent} editBall={edit} onTap={onTap} maxHeight="68vh"
+              hud={edit ? <span className="hud-chip" style={{ color: 'var(--accent)' }}><MousePointerClick size={13} />Tap the ball</span> : null} />
+          </div>
+          <Transport clock={clock} timeLabel={timeLabel} onRelease={() => clock.seek(a.events.release)}
+            right={<div className="toggles hide-mobile">
+              <button className={`btn sm ${overlays.skeleton ? 'on' : ''}`} onClick={() => setOv('skeleton')} title="Skeleton (S)">Skeleton</button>
+              <button className={`btn sm ${overlays.ball ? 'on' : ''}`} onClick={() => setOv('ball')} title="Ball trail (B)">Ball</button>
+              <button className={`btn sm ${overlays.angles ? 'on' : ''}`} onClick={() => setOv('angles')} title="Joint angles (A)">Angles</button>
+            </div>} />
+          <div className="timeline-card">
+            <Timeline range={clock.range} time={clock.time} onSeek={clock.seek} rows={[{ phases: a.phases }]}
+              markers={[{ t: ev.footPlant, label: 'Foot plant' }, { t: ev.release, label: 'Release', color: '#fff' }]}
+              spark={{ ts: a.frames.map((f) => f.t), vs: a.wristSpeed, color: accent, label: 'Hand speed' }}
+              activeKey={null} onPhaseClick={(k) => clock.seek(a.phases.find((p) => p.key === k)!.start)} />
+          </div>
+          <div className="toggles" style={{ marginTop: 10 }}>
+            <div className="hide-desktop row wrap" style={{ gap: 6 }}>
+              <button className={`btn sm ${overlays.skeleton ? 'on' : ''}`} onClick={() => setOv('skeleton')}>Skeleton</button>
+              <button className={`btn sm ${overlays.ball ? 'on' : ''}`} onClick={() => setOv('ball')}>Ball</button>
+              <button className={`btn sm ${overlays.angles ? 'on' : ''}`} onClick={() => setOv('angles')}>Angles</button>
+            </div>
+          </div>
+          {a.notes.length > 0 && (
+            <div className="col" style={{ marginTop: 12, gap: 8 }}>
+              {a.notes.map((n, i) => <div key={i} className={`note ${n.startsWith('DEMO') ? '' : 'info'}`}><Info size={15} /><span>{n}</span></div>)}
+            </div>
+          )}
+        </div>
+
+        <aside className="side">
+          <div className="tabs" role="tablist">
+            <button className={tab === 'phases' ? 'active' : ''} onClick={() => setTab('phases')}>Phases</button>
+            <button className={tab === 'ball' ? 'active' : ''} onClick={() => setTab('ball')}>Ball path</button>
+            <button className={tab === 'metrics' ? 'active' : ''} onClick={() => setTab('metrics')}>Metrics</button>
+          </div>
+
+          {tab === 'phases' && (
+            <>
+              <div className="card">
+                <div className="card-h"><h3>Throwing sequence</h3>{cur && <span className="badge" style={{ color: PHASE_META[cur.key].color }}><i className="dot" style={{ background: PHASE_META[cur.key].color }} />{PHASE_META[cur.key].short}</span>}</div>
+                <div className="card-b"><PhaseTable phases={a.phases} current={cur?.key} onSelect={(p) => clock.seek(p.start)} /></div>
+              </div>
+              <div className="card">
+                <div className="card-h"><h3>Key events</h3><span className="faint" style={{ fontSize: 11 }}>ms · rel. to release</span></div>
+                <div className="card-b col" style={{ gap: 4 }}>
+                  {events.map((e) => (
+                    <button key={e.k} className="btn ghost sm" style={{ justifyContent: 'flex-start', width: '100%' }} onClick={() => clock.seek(e.t)}>
+                      <span className="faint">{e.icon}</span><span className="grow" style={{ textAlign: 'left' }}>{e.k}</span>
+                      <span className="num">{Math.round(e.t)}</span><span className="num faint" style={{ width: 64, textAlign: 'right' }}>{fmtSigned(e.t - ev.release)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <KinematicCard a={a} />
+            </>
+          )}
+
+          {tab === 'ball' && (
+            <>
+              <div className="card">
+                <div className="card-h"><h3>Ball path</h3><ConfBadge c={flightConf} prefix="Flight: " /></div>
+                <div className="card-b col">
+                  <PathPlot paths={[{ points: path, color: accent, label: rec.name }]} tr={clock.time - a.events.release} height={230} />
+                  <div className="legend">
+                    <span><i style={{ background: accent }} />Tracked</span>
+                    <span><i style={{ background: `repeating-linear-gradient(90deg, ${accent} 0 4px, transparent 4px 7px)` }} />Interpolated / uncertain</span>
+                    <span><i style={{ background: '#fff', width: 8, height: 8, borderRadius: 2 }} />Manual keyframe</span>
+                  </div>
+                  <div className="metric-grid">
+                    <Metric k="Release angle" v={fmtNum(bm.releaseAngleDeg, 1)} u="°" s={bm.releaseAngleSource === 'flight' ? 'from ball flight' : bm.releaseAngleSource === 'hand' ? 'estimated from hand' : 'not measurable'} />
+                    <Metric k="Release height" v={bm.releaseHeight != null ? (bm.releaseHeight * 100).toFixed(0) : '—'} u="% body" />
+                    <Metric k="Rise after release" v={fmtNum(bm.apexRise, 2)} u="torso" />
+                    <Metric k="Load → release path" v={fmtNum(bm.loadPathLength, 2)} u="torso" />
+                  </div>
+                  <div className="note info"><Info size={15} /><span>
+                    {rec.isDemo ? 'Demo ball path is synthetic ground truth.' : <>In-hand path is estimated from the hand landmarks. After release, {bm.flightPoints} flight positions were found (avg confidence {(flightConf * 100).toFixed(0)}%). Ball detection is motion-based and can lose a fast or small ball — check it and correct with taps.</>}
+                  </span></div>
+                </div>
+              </div>
+              <div className="card">
+                <div className="card-h"><h3>Correct the ball</h3>{a.ballManual.length > 0 && <span className="badge">{a.ballManual.length} keyframes</span>}</div>
+                <div className="card-b col">
+                  {!canEditBall ? <span className="muted" style={{ fontSize: 13 }}>Editing is available for real video clips.</span> : (
+                    <>
+                      <button className={`btn ${edit ? 'on' : ''}`} onClick={() => setEdit(!edit)}><Crosshair size={15} />{edit ? 'Editing — tap the ball on the video' : 'Edit ball (E)'}</button>
+                      <span className="faint" style={{ fontSize: 12 }}>In edit mode, each tap places the ball on the current frame and advances one frame. Then re-track from your last tap.</span>
+                      <div className="row wrap">
+                        <button className="btn sm" disabled={tracking != null} onClick={() => track(true)}><Wand2 size={14} />Re-track from last tap</button>
+                        <button className="btn sm" disabled={tracking != null} onClick={() => track(false)}><Radar size={14} />Auto-track from release</button>
+                      </div>
+                      {tracking != null && <div className="progress"><i style={{ width: `${tracking * 100}%` }} /></div>}
+                      {a.ballManual.length > 0 && (
+                        <div className="col" style={{ gap: 2, maxHeight: 160, overflow: 'auto' }}>
+                          {a.ballManual.map((p) => (
+                            <div key={p.t} className="row" style={{ fontSize: 12 }}>
+                              <button className="btn ghost sm grow" style={{ justifyContent: 'flex-start' }} onClick={() => clock.seek(p.t)}><span className="num">{Math.round(p.t)} ms</span><span className="faint num">({fmtSigned(p.t - a.events.release)})</span></button>
+                              <button className="btn ghost icon sm" aria-label="Delete keyframe" onClick={() => persist(rebuildBall({ ...a, ballManual: a.ballManual.filter((q) => q.t !== p.t) }))}><Trash2 size={13} /></button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <div className="row wrap">
+                        <button className="btn sm ghost" disabled={!a.ballManual.length} onClick={() => persist(rebuildBall({ ...a, ballManual: [] }))}><Eraser size={14} />Clear taps</button>
+                        <button className="btn sm ghost" disabled={!a.ballAuto.length} onClick={() => persist(rebuildBall({ ...a, ballAuto: [] }))}><Eraser size={14} />Clear auto track</button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === 'metrics' && (
+            <div className="card">
+              <div className="card-h"><h3>Timing & mechanics</h3><button className="btn ghost sm" onClick={() => setHelpOpen(true)}><Info size={14} />How</button></div>
+              <div className="card-b metric-grid">
+                <Metric k="Motion → release" v={Math.round(ev.release - ev.motionStart)} u="ms" s="total delivery time" />
+                <Metric k="Stride → release" v={Math.round(ev.release - ev.strideStart)} u="ms" />
+                <Metric k="Plant → release" v={Math.round(ev.release - ev.footPlant)} u="ms" s="lower = quicker" />
+                <Metric k="Layback → release" v={Math.round(ev.release - ev.maxLayback)} u="ms" s="arm acceleration" />
+                <Metric k="Peak hand speed" v={fmtNum(a.peakWristSpeed, 1)} u="torso/s" s="relative to body size" />
+                <Metric k="Hip–shoulder sep." v={fmtNum(a.maxSeparationDeg, 0)} u="°" s="approx. (monocular depth)" />
+                <Metric k="Release angle" v={fmtNum(bm.releaseAngleDeg, 1)} u="°" s={bm.releaseAngleSource ?? 'n/a'} />
+                <Metric k="Pose detected" v={Math.round(a.detectionRate * 100)} u="%" s={`${a.frames.length} frames`} />
+              </div>
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function Metric({ k, v, u, s }: { k: string; v: string | number; u?: string; s?: string }) {
+  return <div className="metric"><div className="k">{k}</div><div className="v">{v}<small>{u}</small></div>{s && <div className="s">{s}</div>}</div>;
+}
+
+function KinematicCard({ a }: { a: Analysis }) {
+  const { hipPeak, shoulderPeak, wristPeak } = a.kinematic;
+  if (hipPeak == null || shoulderPeak == null) return null;
+  const ordered = hipPeak <= shoulderPeak && shoulderPeak <= wristPeak;
+  const rel = (t: number) => fmtSigned(t - a.events.release);
+  return (
+    <div className="card">
+      <div className="card-h"><h3>Kinematic sequence</h3><span className={`badge ${ordered ? 'ok' : 'mid'}`}>{ordered ? 'Proximal → distal' : 'Out of order'}</span></div>
+      <div className="card-b col" style={{ gap: 8 }}>
+        {[['Hips peak rotation', hipPeak, '#34d399'], ['Shoulders peak rotation', shoulderPeak, '#38bdf8'], ['Hand peak speed', wristPeak, '#f43f5e']].map(([k, t, c]) => (
+          <div key={k as string} className="row" style={{ fontSize: 13 }}><i className="dot" style={{ background: c as string }} /><span className="grow">{k}</span><span className="num">{rel(t as number)} ms</span></div>
+        ))}
+        <span className="faint" style={{ fontSize: 11.5 }}>Efficient throws peak hips first, then shoulders, then hand. Rotation speeds come from estimated depth and are approximate.</span>
+      </div>
+    </div>
+  );
+}
+
+

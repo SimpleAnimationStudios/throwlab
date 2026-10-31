@@ -35,6 +35,8 @@ export interface StageProps {
   motionOnly?: boolean;
   /** Also draw stored post-release ball points (dimmed, dashed). Off by default. */
   showFlight?: boolean;
+  /** Max drift (s) between the clock and the playing video before it is re-seeked. Default 0.15 s; compare uses ~1 frame. */
+  driftTol?: number;
 }
 
 export const Stage = forwardRef<StageHandle, StageProps>(function Stage(props, ref) {
@@ -66,9 +68,13 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage(props, r
     const target = (clipT + frameMs * 0.4) / 1000;
     const inRange = props.time >= 0 && props.time <= maxT;
     if (props.playing && inRange) {
-      if (Math.abs(v.playbackRate - props.rate) > 1e-3) v.playbackRate = props.rate;
+      const tol = props.driftTol;
+      const d = v.currentTime - target;
+      // Tight sync (compare): small drift is corrected by nudging the rate, large drift by a seek.
+      const want = tol != null && Math.abs(d) > tol * 0.5 ? props.rate * (1 - Math.max(-0.12, Math.min(0.12, d * 1.5))) : props.rate;
+      if (Math.abs(v.playbackRate - want) > 1e-3) v.playbackRate = want;
       if (v.paused) { v.currentTime = target; v.play().catch(() => {}); }
-      else if (Math.abs(v.currentTime - target) > 0.15 && !v.seeking) v.currentTime = target;
+      else if (Math.abs(d) > (tol != null ? tol * 3 : 0.15) && !v.seeking) v.currentTime = target;
     } else {
       if (!v.paused) v.pause();
       if (Math.abs(v.currentTime - target) > (0.25 * frameMs) / 1000 && !v.seeking) v.currentTime = target;

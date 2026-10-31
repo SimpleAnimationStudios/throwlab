@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Columns2, Download, GitCompareArrows, ImageDown, Layers, Lightbulb, Plus, Sparkles, Star } from 'lucide-react';
+import { AlertTriangle, Crosshair, Hand, PlaySquare, Wand2, ArrowLeftRight, Columns2, Download, GitCompareArrows, ImageDown, Layers, Lightbulb, Plus, Sparkles, Star } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { compareAnalyses } from '../analysis/compare';
 import { LANES, MOMENT_META, PHASE_META, SessionRecord } from '../analysis/types';
@@ -13,6 +13,7 @@ import { exportComparisonJSON, renderComparisonPNG } from '../lib/exporters';
 import { fmtNum, fmtSigned } from '../lib/format';
 import { useClock, useTransportKeys } from '../lib/useClock';
 import { downloadBlob } from '../lib/video';
+import { clipTimes, computeAutoSync, offsetFromMarks, pairKey, PairSync, snapFrame, SYNC_EVENTS, SyncEvent, syncEventLabel, SyncMode, SyncState, tauForClip, unionRange } from '../lib/compareSync';
 import { useStore } from '../store';
 import { slug } from './LibraryView';
 
@@ -56,12 +57,61 @@ function CompareInner({ A, B, all }: { A: SessionRecord; B: SessionRecord; all: 
   const { go, settings, setSettings } = useStore();
   const toast = useToast();
   const a = A.analysis!, b = B.analysis!;
-  const cmp = useMemo(() => compareAnalyses(a, b, B.athlete || B.name), [a, b]);
   const relA = a.events.release, relB = b.events.release;
-  const lo = Math.max(-relA, -relB), hi = Math.min(a.durationMs - 1000 / a.fps - relA, b.durationMs - 1000 / b.fps - relB);
+  // ---- Sync model (see lib/compareSync.ts): master τ on A's axis from A's sync point; full clips, union range. ----
+  const mode = settings.compareSyncMode, ev = settings.compareSyncEvent;
+  const pk = pairKey(A.id, B.id);
+  const pair: PairSync = settings.comparePairs?.[pk] ?? {};
+  const auto = useMemo(() => computeAutoSync(a, b, ev), [a, b, ev]);
+  const sync: SyncState = mode === 'independent' ? { mode, syncA: 0, offset: 0 }
+    : mode === 'auto' ? { mode, syncA: auto.syncA, offset: auto.offset }
+    : { mode, syncA: pair.markA ?? auto.syncA, offset: pair.offset ?? auto.offset };
+  const range = unionRange(a.durationMs, b.durationMs, sync);
   const frameMs = Math.min(1000 / a.fps, 1000 / b.fps);
-  const clock = useClock([lo, Math.max(lo + frameMs, hi)], frameMs, 0);
-  const [mode, setMode] = useState<'side' | 'overlay'>('side');
+  const clock = useClock(range, frameMs, mode === 'independent' ? range[0] : 0);
+  const tau = Math.max(range[0], Math.min(range[1], clock.time));
+  const ct = clipTimes(tau, sync, a.durationMs, b.durationMs);
+  // Seek requests that depend on a range change are applied after the re-render.
+  const pendingSeek = useRef<number | null>(null);
+  useEffect(() => { if (pendingSeek.current != null) { clock.seek(pendingSeek.current); pendingSeek.current = null; } }, [range[0], range[1], sync.syncA, sync.offset, mode]);
+  const seekLater = (t: number) => { pendingSeek.current = t; clock.seek(t); };
+  const anchors = mode === 'independent' ? { a: relA, b: relB } : { a: sync.syncA, b: sync.syncA + sync.offset };
+  const anchorLabel = mode === 'independent' ? 'Release' : mode === 'auto' ? syncEventLabel(auto.used) : 'your sync point';
+  const cmpRel = useMemo(() => compareAnalyses(a, b, B.athlete || B.name), [a, b]);
+  const cmpSync = useMemo(() => compareAnalyses(a, b, B.athlete || B.name, anchors), [a, b, anchors.a, anchors.b]);
+  const cmp = cmpRel;
+  const setPair = (p: PairSync) => setSettings({ comparePairs: { ...(settings.comparePairs ?? {}), [pk]: { ...pair, ...p } } });
+  const setMode = (m: SyncMode) => {
+    if (m === 'manual' && pair.offset == null) setPair({ offset: sync.offset, markA: pair.markA ?? sync.syncA });
+    const keepA = ct.a.t;
+    setSettings({ compareSyncMode: m });
+    pendingSeek.current = m === 'independent' ? keepA : keepA - (m === 'manual' ? (pair.markA ?? sync.syncA) : auto.syncA);
+  };
+  const toManual = (p: PairSync) => {
+    const next = { offset: sync.offset, markA: pair.markA ?? sync.syncA, ...pair, ...p };
+    setSettings({ compareSyncMode: 'manual', comparePairs: { ...(settings.comparePairs ?? {}), [pk]: next } });
+    return next;
+  };
+  const nudge = (ms: number) => { const off = (mode === 'manual' ? sync.offset : sync.offset) + ms; const next = toManual({ offset: off }); pendingSeek.current = ct.a.t - (next.markA ?? 0); };
+  const setOffset = (off: number) => nudge(off - sync.offset);
+  const markSync = (which: 'a' | 'b' | 'both') => {
+    const mA = which === 'b' ? (pair.markA ?? null) : snapFrame(ct.a.t, a.fps);
+    const mB = which === 'a' ? (pair.markB ?? null) : snapFrame(ct.b.t, b.fps);
+    const p: PairSync = { markA: mA, markB: mB };
+    if (mA != null && mB != null) p.offset = offsetFromMarks(mA, mB);
+    const next = toManual(p);
+    pendingSeek.current = ct.a.t - (next.markA ?? sync.syncA);
+    toast(mA != null && mB != null ? `Sync point set: ${A.name} ${Math.round(mA)} ms ↔ ${B.name} ${Math.round(mB)} ms` : `Sync point set on ${which === 'a' ? A.name : B.name}; now set it on the other clip`);
+  };
+  /** Per-clip timeline seek. Manual: moves only that clip (changes the offset). Otherwise: moves the master clock. */
+  const seekClip = (which: 'a' | 'b', t: number) => {
+    t = Math.max(0, Math.min(which === 'a' ? a.durationMs : b.durationMs, t));
+    if (mode !== 'manual') { clock.pause(); clock.seek(tauForClip(which, t, sync)); return; }
+    clock.pause();
+    if (which === 'b') { setPair({ offset: t - ct.a.t }); pendingSeek.current = tau; }
+    else { setPair({ offset: ct.b.t - t }); seekLater(t - sync.syncA); }
+  };
+  const [view, setView] = useState<'side' | 'overlay'>('side');
   const [tab, setTab] = useState<'timing' | 'path' | 'insights'>('timing');
   const [busy, setBusy] = useState(false);
   const sa = useRef<StageHandle>(null), sb = useRef<StageHandle>(null);
@@ -70,9 +120,13 @@ function CompareInner({ A, B, all }: { A: SessionRecord; B: SessionRecord; all: 
   const setOv = (k: 'skeleton' | 'ball' | 'angles') => setSettings({ overlays: { ...overlays, [k]: !overlays[k] } });
   const toggleVideo = () => setSettings({ showVideo: !settings.showVideo });
   useTransportKeys(clock, {
-    r: () => clock.seek(0), o: () => setMode((m) => (m === 'side' ? 'overlay' : 'side')),
-    s: () => setOv('skeleton'), b: () => setOv('ball'), a: () => setOv('angles'), v: toggleVideo, V: toggleVideo,
+    r: () => clock.seek(relA - sync.syncA), o: () => setView((m) => (m === 'side' ? 'overlay' : 'side')),
+    s: () => markSync('both'), S: () => markSync('both'),
+    '[': () => nudge(-1000 / b.fps), ']': () => nudge(1000 / b.fps),
+    b: () => setOv('ball'), a: () => setOv('angles'), v: toggleVideo, V: toggleVideo,
   });
+  const driftTol = 1 / Math.max(a.fps, b.fps); // ~1 frame
+  const holdTag = (h: 'start' | 'end' | null) => h ? <span className="badge" style={{ marginLeft: 6 }}>{h === 'start' ? 'waiting · first frame' : 'ended · last frame'}</span> : null;
 
   const anyDemo = A.isDemo || B.isDemo;
   const opt = (s: SessionRecord) => <option key={s.id} value={s.id}>{s.kind === 'reference' ? '★ ' : ''}{s.name}</option>;
@@ -82,7 +136,7 @@ function CompareInner({ A, B, all }: { A: SessionRecord; B: SessionRecord; all: 
   const exportPNG = async () => {
     setBusy(true);
     try {
-      const blob = await renderComparisonPNG({ a: A, b: B, cmp, tr: clock.time, videoA: sa.current?.getVideo() ?? null, videoB: sb.current?.getVideo() ?? null });
+      const blob = await renderComparisonPNG({ a: A, b: B, cmp, tr: ct.a.t - relA, videoA: sa.current?.getVideo() ?? null, videoB: sb.current?.getVideo() ?? null });
       downloadBlob(blob, `${slug(A.name)}-vs-${slug(B.name)}.png`);
     } catch (e: any) { toast(`Export failed: ${e?.message ?? e}`, 'err'); }
     setBusy(false);
@@ -92,7 +146,7 @@ function CompareInner({ A, B, all }: { A: SessionRecord; B: SessionRecord; all: 
     <div className="fade-in">
       <div className="page-head">
         <div className="grow">
-          <div className="eyebrow">Compare · aligned on release</div>
+          <div className="eyebrow">Compare · {mode === 'independent' ? 'full footage, unsynced' : mode === 'auto' ? `auto-synced on ${syncEventLabel(auto.used)}` : 'manually synced'}</div>
           <h1 className="h1" style={{ marginTop: 4 }}>Timing & ball path</h1>
         </div>
         {anyDemo && <span className="badge demo">DEMO DATA · synthetic</span>}
@@ -115,33 +169,77 @@ function CompareInner({ A, B, all }: { A: SessionRecord; B: SessionRecord; all: 
         </button>
       </div>
 
-      <div className="row wrap" style={{ margin: '14px 0 10px' }}>
-        <Segmented value={mode} onChange={setMode} ariaLabel="View mode" options={[{ value: 'side', label: <><Columns2 size={14} />Side by side</> }, { value: 'overlay', label: <><Layers size={14} />Overlay</> }]} />
-        <span className="faint" style={{ fontSize: 12 }}>{mode === 'overlay'
-          ? (motionOnly ? 'Motion only: your skeleton (white, cyan arm) and ball (cyan) vs the reference ghost (dashed orange), scaled to your torso and anchored at the hips at release.' : 'Reference skeleton & ball path drawn over your video, scaled to your torso and anchored at the hips at release.')
-          : 'Both clips play on one clock, synced so release happens at the same instant.'}{motionOnly && mode === 'side' ? ' Motion only: videos hidden.' : ''}</span>
+      <div className="card card-b cmp-sync" data-testid="cmp-sync" data-mode={mode} data-offset={sync.offset} data-synca={sync.syncA} style={{ marginTop: 14 }}>
+        <div className="row wrap" style={{ gap: 10 }}>
+          <span data-testid="sync-mode"><Segmented<SyncMode> value={mode} onChange={setMode} ariaLabel="Sync mode" options={[
+            { value: 'auto', label: <><Wand2 size={14} />Auto sync</> },
+            { value: 'manual', label: <><Hand size={14} />Manual sync</> },
+            { value: 'independent', label: <><PlaySquare size={14} />Full footage</> },
+          ]} /></span>
+          {mode === 'auto' && (
+            <label className="row" style={{ gap: 6, fontSize: 13 }}>Align on
+              <select className="select" data-testid="sync-event" style={{ width: 'auto' }} value={ev} onChange={(e) => setSettings({ compareSyncEvent: e.target.value as SyncEvent })}>
+                {SYNC_EVENTS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </label>
+          )}
+          {mode !== 'independent' && <span className="badge" data-testid="sync-offset" title="Reference clip time minus athlete clip time at the aligned instant">offset {fmtSigned(sync.offset, 0)} ms</span>}
+          <span className="sp" />
+          <Segmented value={view} onChange={setView} ariaLabel="View mode" options={[{ value: 'side', label: <><Columns2 size={14} />Side by side</> }, { value: 'overlay', label: <><Layers size={14} />Overlay</> }]} />
+        </div>
+        {mode === 'auto' && auto.notice && <div className="note warn" data-testid="sync-notice" style={{ marginTop: 10 }}><AlertTriangle size={15} /><span>{auto.notice} <button className="btn sm" onClick={() => setMode('manual')}>Switch to Manual</button></span></div>}
+        {mode === 'manual' && (
+          <div className="row wrap" style={{ gap: 6, marginTop: 10 }} data-testid="manual-controls">
+            <button className="btn sm" onClick={() => markSync('a')} title="Use the athlete clip's current frame as its sync point"><Crosshair size={14} />Set sync point · {A.name}</button>
+            <button className="btn sm" onClick={() => markSync('b')} title="Use the reference clip's current frame as its sync point"><Crosshair size={14} />Set sync point · {B.name}</button>
+            <button className="btn sm primary" onClick={() => markSync('both')} title="Sync the two frames shown now (S)">Sync these frames (S)</button>
+            <span className="faint" style={{ fontSize: 12 }}>Nudge reference:</span>
+            {([[-10, '−10f'], [-1, '−1f'], [1, '+1f'], [10, '+10f']] as const).map(([n, l]) => <button key={l} className="btn sm" onClick={() => nudge(n * 1000 / b.fps)}>{l}</button>)}
+            <button className="btn sm" onClick={() => nudge(-100)}>−100ms</button><button className="btn sm" onClick={() => nudge(100)}>+100ms</button>
+            <label className="row" style={{ gap: 4, fontSize: 12 }}>Offset
+              <input className="input" data-testid="offset-input" type="number" step={Math.round(1000 / b.fps)} style={{ width: 90 }} value={Math.round(sync.offset)} onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) setOffset(v); }} />ms</label>
+            <button className="btn sm ghost" onClick={() => { setPair({ offset: auto.offset, markA: auto.syncA, markB: auto.syncB }); pendingSeek.current = ct.a.t - auto.syncA; }}>Reset to auto</button>
+          </div>
+        )}
+        <div className="faint" style={{ fontSize: 12, marginTop: 8 }}>
+          {mode === 'auto' && `Both full clips play on one clock, aligned so ${syncEventLabel(auto.used)} happens at the same instant. The clip that reaches the sync point sooner waits on its first frame; the one that ends first holds its last frame.`}
+          {mode === 'manual' && `Scrub each clip on its own timeline (only that clip moves) to the frames you want to line up, then press “Sync these frames”. [ / ] nudge the reference by one frame. The offset is saved for this pair.`}
+          {mode === 'independent' && 'Both full clips play from their own starts at the same time, with no alignment. One play / pause / restart and one speed for both.'}
+          {view === 'overlay' ? ' Overlay: reference ghost is drawn release-aligned over your video.' : ''}{motionOnly ? ' Motion only: videos hidden.' : ''}
+        </div>
       </div>
 
-      {mode === 'side' ? (
+      {view === 'side' ? (
         <div className="cmp-stages">
-          <Stage ref={sa} analysis={a} video={A.video} isDemo={A.isDemo} time={clock.time + relA} playing={clock.playing} rate={clock.rate} overlays={overlays} motionOnly={motionOnly} accent={USER} trailColor={USER} maxHeight="52vh"
-            label={<span className="badge user">{A.name}</span>} />
-          <Stage ref={sb} analysis={b} video={B.video} isDemo={B.isDemo} time={clock.time + relB} playing={clock.playing} rate={clock.rate} overlays={overlays} motionOnly={motionOnly} accent={REF} trailColor={REF} maxHeight="52vh"
-            label={<span className="badge ref">{B.name}</span>} />
+          {([['a', A, a, sa, USER, 'user'], ['b', B, b, sb, REF, 'ref']] as const).map(([w, R, an, r, col, cls]) => {
+            const c = w === 'a' ? ct.a : ct.b;
+            return (
+              <div key={w} className="col" style={{ gap: 0, minWidth: 0 }} data-testid={`clip-${w}`} data-clip-time={c.t}>
+                <Stage ref={r} analysis={an} video={R.video} isDemo={R.isDemo} time={c.t} playing={clock.playing && !c.hold} rate={clock.rate} overlays={overlays} motionOnly={motionOnly} accent={col} trailColor={col} maxHeight="48vh" driftTol={driftTol}
+                  label={<span className="row" style={{ gap: 4 }}><span className={`badge ${cls}`}>{R.name}</span>{holdTag(c.hold)}</span>} />
+                <div className="timeline-card" style={{ marginTop: 6 }}>
+                  <div className="row" style={{ fontSize: 11.5, padding: '2px 4px', gap: 8 }}><span className="faint">Full clip · {(an.durationMs / 1000).toFixed(2)} s · {Math.round(an.fps)} fps</span><span className="sp" /><span className="num">{(c.t / 1000).toFixed(3)} s</span></div>
+                  <Timeline range={[0, an.durationMs]} time={c.t} onSeek={(t) => seekClip(w, t)} axisFormat={(t) => `${(t / 1000).toFixed(1)}s`} legend={false}
+                    tracks={[{ phases: an.phases, moments: an.moments, events: an.events, shift: 0, label: R.athlete || R.name }]} />
+                </div>
+              </div>
+            );
+          })}
         </div>
       ) : (
-        <Stage ref={sa} analysis={a} video={A.video} isDemo={A.isDemo} time={clock.time + relA} playing={clock.playing} rate={clock.rate} overlays={overlays} motionOnly={motionOnly} accent={USER} trailColor={USER}
+        <Stage ref={sa} analysis={a} video={A.video} isDemo={A.isDemo} time={ct.a.t} playing={clock.playing && !ct.a.hold} rate={clock.rate} overlays={overlays} motionOnly={motionOnly} accent={USER} trailColor={USER} driftTol={driftTol}
           ghost={{ analysis: b, color: REF }} maxHeight="64vh" label={<span className="row" style={{ gap: 6 }}><span className="badge user">{A.name}</span><span className="badge ref">ghost: {B.name}</span></span>} />
       )}
 
-      <Transport clock={clock} onRelease={() => clock.seek(0)}
-        timeLabel={<>τ <b>{fmtSigned(clock.time, 0)}</b> ms from release</>}
+      <Transport clock={clock} onRelease={() => clock.seek(relA - sync.syncA)}
+        timeLabel={mode === 'independent' ? <>t <b>{(tau / 1000).toFixed(3)}</b> s</> : <>τ <b>{fmtSigned(tau, 0)}</b> ms from {mode === 'auto' ? syncEventLabel(auto.used) : 'sync point'}</>}
         right={<div className="toggles hide-mobile"><OverlayToggles overlays={overlays} showVideo={settings.showVideo} onToggle={setOv} onToggleVideo={toggleVideo} /></div>} />
-      <div className="timeline-card">
-        <Timeline range={clock.range} time={clock.time} onSeek={clock.seek} axisFormat={tauFmt}
+      <div className="timeline-card" data-testid="master-timeline">
+        <div className="faint" style={{ fontSize: 11.5, padding: '2px 4px' }}>{mode === 'independent' ? 'Shared timeline · both clips from their starts' : 'Aligned timeline · union of both full clips (0 = sync point)'}</div>
+        <Timeline range={range} time={tau} onSeek={clock.seek} axisFormat={mode === 'independent' ? (t) => `${(t / 1000).toFixed(1)}s` : tauFmt}
           tracks={[
-            { phases: a.phases, moments: a.moments, events: a.events, shift: -relA, label: A.athlete || A.name },
-            { phases: b.phases, moments: b.moments, events: b.events, shift: -relB, label: B.athlete || B.name },
+            { phases: a.phases, moments: a.moments, events: a.events, shift: -sync.syncA, label: A.athlete || A.name },
+            { phases: b.phases, moments: b.moments, events: b.events, shift: -(sync.syncA + sync.offset), label: B.athlete || B.name },
           ]} />
       </div>
       <div className="toggles hide-desktop cmp-mobile-toggles" style={{ marginTop: 10 }}>
@@ -152,7 +250,7 @@ function CompareInner({ A, B, all }: { A: SessionRecord; B: SessionRecord; all: 
         <div className="card">
           <div className="card-h"><h3>Ball path · release-aligned</h3><span className="row" style={{ gap: 6 }}><ConfBadge c={a.ballMetrics.flightConfidence} prefix="You " /><ConfBadge c={b.ballMetrics.flightConfidence} prefix="Ref " /></span></div>
           <div className="card-b">
-            <PathPlot id="cmp" paths={[{ points: cmp.pathB, color: REF, label: B.name }, { points: cmp.pathA, color: USER, label: A.name }]} tr={clock.time} height={300} />
+            <PathPlot id="cmp" paths={[{ points: cmp.pathB, color: REF, label: B.name }, { points: cmp.pathA, color: USER, label: A.name }]} tr={ct.a.t - relA} height={300} />
             <div className="legend" style={{ marginTop: 8 }}>
               <span><i style={{ background: USER }} />{A.name}</span><span><i style={{ background: REF }} />{B.name}</span>
               <span className="faint">body-relative · 1 grid = 1 torso length · target to the right</span>
@@ -174,16 +272,16 @@ function CompareInner({ A, B, all }: { A: SessionRecord; B: SessionRecord; all: 
           </div>
           {tab === 'timing' && (
             <div className="card">
-              <div className="card-h"><h3>Phase timing</h3><span className="faint" style={{ fontSize: 11 }}>ms · Δ = you − ref</span></div>
+              <div className="card-h"><h3>Phase timing</h3><span className="faint" style={{ fontSize: 11 }}>ms · rel. {anchorLabel} · Δ = you − ref</span></div>
               <div className="card-b" style={{ overflowX: 'auto' }}>
                 <table className="ptable cmp-table">
-                  <thead><tr><th>Phase</th><th className="r">You</th><th className="r">Ref</th><th className="r" title="Duration difference">Δ dur</th><th className="r" title="Start difference, relative to release (− = you start earlier)">Δ start</th><th className="r" title="End difference, relative to release (− = you finish earlier)">Δ end</th></tr></thead>
+                  <thead><tr><th>Phase</th><th className="r">You</th><th className="r">Ref</th><th className="r" title="Duration difference">Δ dur</th><th className="r" title="Start difference, relative to the sync point (− = you start earlier)">Δ start</th><th className="r" title="End difference, relative to the sync point (− = you finish earlier)">Δ end</th></tr></thead>
                   <tbody>
                     {LANES.map((ln) => (
                       <Fragment key={ln.key}>
                         <tr className="lane-h"><td colSpan={6}>{ln.label}</td></tr>
-                        {cmp.phases.filter((p) => p.lane === ln.key).map((p) => (
-                          <tr key={p.key} className={`${p.verdict === 'missing' ? 'missing' : ''} ${p.approx ? 'approx' : ''}`} onClick={() => p.startRelA != null && clock.seek(p.startRelA)} style={{ cursor: 'pointer' }}>
+                        {cmpSync.phases.filter((p) => p.lane === ln.key).map((p) => (
+                          <tr key={p.key} className={`${p.verdict === 'missing' ? 'missing' : ''} ${p.approx ? 'approx' : ''}`} onClick={() => p.startRelA != null && clock.seek(p.startRelA! + anchors.a - sync.syncA)} style={{ cursor: 'pointer' }}>
                             <td><span className="pname"><i className="dot" style={{ background: PHASE_META[p.key].color }} />{PHASE_META[p.key].short}<InfoButton term={p.key} />{p.approx && <span className="approx-tag">approx.</span>}</span></td>
                             <td className="r num">{p.durA != null ? Math.round(p.durA) : <span className="faint" title="not detected">n/d</span>}</td>
                             <td className="r num">{p.durB != null ? Math.round(p.durB) : <span className="faint" title="not detected">n/d</span>}</td>
@@ -193,12 +291,12 @@ function CompareInner({ A, B, all }: { A: SessionRecord; B: SessionRecord; all: 
                           </tr>
                         ))}
                         {ln.key === 'arm' && (
-                          <tr className={cmp.upper90.delta == null ? 'missing' : 'approx'} onClick={() => cmp.upper90.a != null && clock.seek(cmp.upper90.a)} style={{ cursor: 'pointer' }}>
+                          <tr className={cmpSync.upper90.delta == null ? 'missing' : 'approx'} onClick={() => cmpSync.upper90.a != null && clock.seek(cmpSync.upper90.a! + anchors.a - sync.syncA)} style={{ cursor: 'pointer' }}>
                             <td><span className="pname"><i className="diamond" style={{ background: MOMENT_META.upper90.color }} />Upper 90<InfoButton term="upper90" /><span className="approx-tag">approx.</span></span></td>
-                            <td className="r num" title="ms before release">{cmp.upper90.a != null ? fmtSigned(cmp.upper90.a) : 'n/d'}</td>
-                            <td className="r num" title="ms before release">{cmp.upper90.b != null ? fmtSigned(cmp.upper90.b) : 'n/d'}</td>
+                            <td className="r num" title="ms before release">{cmpSync.upper90.a != null ? fmtSigned(cmpSync.upper90.a) : 'n/d'}</td>
+                            <td className="r num" title="ms before release">{cmpSync.upper90.b != null ? fmtSigned(cmpSync.upper90.b) : 'n/d'}</td>
                             <td className="r faint">—</td>
-                            <td className="r num" title="Upper 90 time relative to release, you − ref">{cmp.upper90.delta != null ? fmtSigned(cmp.upper90.delta) : '—'}</td>
+                            <td className="r num" title="Upper 90 time relative to release, you − ref">{cmpSync.upper90.delta != null ? fmtSigned(cmpSync.upper90.delta) : '—'}</td>
                             <td className="r faint">—</td>
                           </tr>
                         )}
@@ -207,13 +305,13 @@ function CompareInner({ A, B, all }: { A: SessionRecord; B: SessionRecord; all: 
                   </tbody>
                 </table>
                 <div className="faint" style={{ fontSize: 11.5, marginTop: 8 }}>
-                  All times relative to Release. <span className="delta-neg">Green</span> = your phase is shorter, <span className="delta-pos">red</span> = longer; grey = within one frame or 8%. Upper 90 row: time before release (moment, no duration). n/d = not detected.
+                  All times relative to {anchorLabel}. <span className="delta-neg">Green</span> = your phase is shorter, <span className="delta-pos">red</span> = longer; grey = within one frame or 8%. Upper 90 row: time before release (moment, no duration). n/d = not detected.
                 </div>
                 <h4 className="cmp-sub">Overlaps</h4>
                 <table className="ptable cmp-table">
                   <thead><tr><th>Phases running together</th><th className="r">You</th><th className="r">Ref</th><th className="r">Δ</th></tr></thead>
                   <tbody>
-                    {cmp.overlaps.map((o) => (
+                    {cmpSync.overlaps.map((o) => (
                       <tr key={o.label} title={o.hint} style={{ cursor: 'default' }}>
                         <td>{o.label}</td>
                         <td className="r num">{o.a != null ? Math.round(o.a) : 'n/d'}</td>

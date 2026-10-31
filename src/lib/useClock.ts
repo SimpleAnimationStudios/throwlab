@@ -79,6 +79,8 @@ export function useTransportKeys(clock: Clock, extra?: Record<string, () => void
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const { clock: c, extra: x } = ref.current;
       const big = e.shiftKey ? 10 : 1;
+      const over = x?.[e.key];
+      if (over && (e.key === '[' || e.key === ']')) { e.preventDefault(); over(); return; }
       switch (e.key) {
         case ' ': case 'k': case 'K': e.preventDefault(); c.toggle(); return;
         case 'ArrowRight': case '.': e.preventDefault(); c.step(big); return;

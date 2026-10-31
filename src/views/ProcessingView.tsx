@@ -80,11 +80,12 @@ export function ProcessingView({ id }: { id: string }) {
           const res = await runBallTracking(video, analysis, undefined, (f) => setProgress(f));
           analysis.ballAuto = res.points;
           analysis.ballColor = res.color;
+          analysis.ballSeparation = res.separation;
           rebuildBall(analysis);
         } catch (e) {
           analysis.notes.push('Automatic ball tracking failed; you can tap the ball to add keyframes.');
         }
-        if (analysis.ballMetrics.flightPoints < 3) analysis.notes.push('The ball could not be followed reliably after release. Use "Edit ball" to tap its position on a few frames.');
+        if (!analysis.ballColor) analysis.notes.push('Ball path is estimated from the hand landmarks (hands break → release). Tap the ball once in "Edit ball" and re-track to refine it from the pixels and measure the release from ball–hand separation.');
         if (!alive()) return;
         setStep(5);
         await seekTo(video, analysis.events.release / 1000);

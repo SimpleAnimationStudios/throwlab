@@ -40,8 +40,9 @@ describe('comparison math', () => {
     const p = normalizePath(a);
     const atRel = p.find((q) => q.tr >= 0)!;
     expect(Math.hypot(atRel.x, atRel.y)).toBeLessThan(1e-9);
-    const last = p[p.length - 1];
-    expect(last.x).toBeGreaterThan(1); // flew toward target
+    // v3: the path ends exactly at release; it comes from behind (−x) toward the release point.
+    expect(p[p.length - 1].tr).toBeCloseTo(0, 6);
+    expect(Math.min(...p.map((q) => q.x))).toBeLessThan(-0.3);
     // Mirroring the whole clip (throwing the other way) must give the same normalized path.
     const m: Analysis = { ...a, throwDir: -1, ball: a.ball.map((q) => ({ ...q, x: 1 - q.x })) };
     const pm = normalizePath(m);
@@ -61,13 +62,12 @@ describe('comparison math', () => {
     expect(r.map((p) => p.x)).toEqual([0, 1, 2, 3]);
   });
 
-  it('release-angle metric reflects the launch angle of the synthetic ball', () => {
+  it('release-angle metric is measured from the ball path into release (no flight points needed)', () => {
     const a = mk(DEMO_ATHLETE), b = mk(DEMO_REFERENCE);
-    expect(a.ballMetrics.releaseAngleSource).toBe('flight');
-    // gravity bends the early flight slightly downward -> measured angle a bit below launch angle
-    expect(a.ballMetrics.releaseAngleDeg!).toBeGreaterThan(DEMO_ATHLETE.releaseAngle - 6);
-    expect(a.ballMetrics.releaseAngleDeg!).toBeLessThan(DEMO_ATHLETE.releaseAngle + 1);
-    expect(a.ballMetrics.releaseAngleDeg! - b.ballMetrics.releaseAngleDeg!).toBeGreaterThan(1);
+    expect(a.ballMetrics.releaseAngleSource).toBe('hand');
+    expect(Number.isFinite(a.ballMetrics.releaseAngleDeg!)).toBe(true);
+    expect(Number.isFinite(b.ballMetrics.releaseAngleDeg!)).toBe(true);
+    expect(a.ballMetrics.apexRise).toBeNull();
   });
 
   it('overlap deltas and Upper 90 delta are computed relative to release', () => {

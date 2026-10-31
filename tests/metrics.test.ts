@@ -7,17 +7,26 @@ describe('ball metrics', () => {
   const c = generateDemoThrow(DEMO_ATHLETE);
   const a = buildAnalysis(c.frames, c.meta, { syntheticBall: c.ball });
 
-  it('recovers the synthetic release angle from the flight', () => {
-    expect(a.ballMetrics.releaseAngleSource).toBe('flight');
-    expect(a.ballMetrics.releaseAngleDeg!).toBeGreaterThan(DEMO_ATHLETE.releaseAngle - 4);
-    expect(a.ballMetrics.releaseAngleDeg!).toBeLessThan(DEMO_ATHLETE.releaseAngle + 4);
+  it('recovers the synthetic release angle from the flight when flight points are passed explicitly', () => {
+    const m = computeBallMetrics(c.ball, metricContext(a));
+    expect(m.releaseAngleSource).toBe('flight');
+    expect(m.releaseAngleDeg!).toBeGreaterThan(DEMO_ATHLETE.releaseAngle - 4);
+    expect(m.releaseAngleDeg!).toBeLessThan(DEMO_ATHLETE.releaseAngle + 4);
+  });
+
+  it('default analysis metrics use the trimmed path (ends at release, no flight in the path)', () => {
+    expect(a.ballMetrics.releaseAngleSource).toBe('hand');
+    expect(a.ball[a.ball.length - 1].t).toBeCloseTo(a.events.release, 6);
+    expect(a.ballMetrics.pathPoints).toBe(a.ball.length);
+    expect(a.ballMetrics.flightPoints).toBeGreaterThan(5); // stored separately in ballFlight
   });
 
   it('down-weights confidence when only a few flight points exist', () => {
     const rel = a.events.release;
-    const few = a.ball.filter((p) => p.t <= rel).concat(a.ball.filter((p) => p.t > rel).slice(0, 3));
+    const few = c.ball.filter((p) => p.t <= rel).concat(c.ball.filter((p) => p.t > rel).slice(0, 3));
     const m = computeBallMetrics(few, metricContext(a));
+    const full = computeBallMetrics(c.ball, metricContext(a));
     expect(m.flightPoints).toBe(3);
-    expect(m.flightConfidence).toBeLessThan(a.ballMetrics.flightConfidence * 0.5);
+    expect(m.flightConfidence).toBeLessThan(full.flightConfidence * 0.5);
   });
 });

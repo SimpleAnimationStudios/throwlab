@@ -1,4 +1,5 @@
-import { handPath, mergeTrack } from './ballTrack';
+import { mergeTrack } from './ballTrack';
+import { handPathCompensated, pathStartTime, reconcileRelease, trimToRelease } from './ballPath';
 import { computeBallMetrics, metricContext } from './metrics';
 import { VideoMeta, detectPhases } from './phases';
 import { ANALYSIS_VERSION, Analysis, BallPoint, Handedness, PoseFrame } from './types';
@@ -31,6 +32,8 @@ export function buildAnalysis(frames: PoseFrame[], meta: VideoMeta, opts: BuildO
     ballAuto: opts.ballAuto ?? [],
     ballManual: opts.ballManual ?? [],
     ballColor: opts.ballColor,
+    ballSeparation: null,
+    releaseOverride: null,
     wristSpeed: det.wristSpeed.map((v) => Number(v.toFixed(3))),
     ballMetrics: { releaseAngleDeg: null, releaseAngleSource: null, releaseHeight: null, apexRise: null, loadPathLength: null, flightConfidence: 0, flightPoints: 0 },
     peakWristSpeed: det.peakWristSpeed,
@@ -41,20 +44,51 @@ export function buildAnalysis(frames: PoseFrame[], meta: VideoMeta, opts: BuildO
     detectionRate: det.detectionRate,
     notes: det.notes,
   };
-  if (opts.syntheticBall) {
-    a.ball = opts.syntheticBall;
-    a.ballMetrics = computeBallMetrics(a.ball, metricContext(a));
-    return a;
-  }
+  if (opts.syntheticBall) a.ballAuto = opts.syntheticBall;
   return rebuildBall(a);
+}
+
+/** Move the release instant (and the phase ends tied to it). Idempotent. */
+function applyRelease(a: Analysis, t: number) {
+  const old = a.events.release;
+  if (Math.abs(old - t) < 1e-6) return;
+  a.events = { ...a.events, release: t, followEnd: Math.max(a.events.followEnd, t) };
+  a.phases = a.phases.map((p) => {
+    if (Math.abs(p.end - old) > 0.5) return p;
+    const start = Math.min(p.start, t);
+    return { ...p, start, end: t, duration: t - start };
+  });
 }
 
 /** Recompute merged ball path and metrics after the auto track or manual keyframes change. */
 export function rebuildBall(a: Analysis): Analysis {
-  const hand = handPath(a.frames, a.handedness, a.events.motionStart, a.events.release);
-  const flight = a.ballAuto.filter((p) => p.t > a.events.release);
-  const base = [...hand, ...flight];
-  a.ball = mergeTrack(base, a.ballManual, a.frames.map((f) => f.t));
-  a.ballMetrics = computeBallMetrics(a.ball, metricContext(a));
+  const dt = 1000 / (a.fps || 30);
+  const wristT = a.releaseInfo?.wristT ?? a.events.release;
+  const info = reconcileRelease(wristT, a.ballSeparation ?? null, { manualT: a.releaseOverride, frameMs: dt });
+  applyRelease(a, info.t);
+  a.releaseInfo = info;
+  const rel = info.t;
+  const bs = a.phases.find((p) => p.key === 'backstroke');
+  const start = pathStartTime(a.events, bs?.start ?? null);
+  a.ballPathStart = start;
+  const synthetic = a.ballAuto.length > 0 && a.ballAuto.every((p) => p.source === 'synthetic');
+  const autoIn = a.ballAuto.filter((p) => p.source !== 'predicted' && p.t >= start - 0.5 && p.t <= rel + dt + 0.5);
+  const hand = synthetic ? [] : handPathCompensated(a.frames, a.handedness, start, rel + dt).filter((h) => !autoIn.some((q) => Math.abs(q.t - h.t) < dt / 2));
+  const manualIn = a.ballManual.filter((p) => p.t >= start - 0.5 && p.t <= rel + dt + 0.5);
+  const merged = mergeTrack([...hand, ...autoIn], manualIn, a.frames.map((f) => f.t));
+  a.ball = trimToRelease(merged, start, rel);
+  a.ballFlight = [
+    ...a.ballAuto.filter((p) => p.t > rel + 0.5 && p.source !== 'predicted'),
+    ...a.ballManual.filter((p) => p.t > rel + 0.5).map((p) => ({ ...p, source: 'manual' as const, conf: 1 })),
+  ].sort((p, q) => p.t - q.t);
+  const m = computeBallMetrics(a.ball, metricContext(a));
+  const fl = a.ballFlight;
+  a.ballMetrics = {
+    ...m,
+    flightPoints: fl.length,
+    flightConfidence: fl.length ? Number((fl.reduce((s, p) => s + p.conf, 0) / fl.length).toFixed(2)) : 0,
+    pathPoints: a.ball.length,
+    pathConfidence: a.ball.length ? Number((a.ball.reduce((s, p) => s + p.conf, 0) / a.ball.length).toFixed(2)) : 0,
+  };
   return a;
 }

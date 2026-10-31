@@ -1,4 +1,5 @@
 /** Core data model shared by the analysis modules and the UI. All times are in milliseconds. */
+import type { ReleaseInfo } from './ballPath';
 
 /** A single pose landmark in normalized image coordinates (0..1), MediaPipe convention. */
 export interface Landmark {
@@ -112,10 +113,16 @@ export interface BallMetrics {
   apexRise: number | null;
   /** Hand/ball path length from load to release in torso lengths. */
   loadPathLength: number | null;
-  /** Mean confidence of tracked ball points after release. */
+  /** 'hand' = from the ball path in the last ~70 ms before release (default since v3); 'flight' = legacy. */
   releaseAngleSource: 'flight' | 'hand' | null;
+  /** Mean confidence of stored post-release points (informational; not part of the path since v3). */
   flightConfidence: number;
+  /** Number of stored post-release points (hidden unless "Show post-release flight" is on). */
   flightPoints: number;
+  /** Number of points in the throwing-motion path (hands break → release). */
+  pathPoints?: number;
+  /** Mean confidence of the path points. */
+  pathConfidence?: number;
 }
 
 export interface Analysis {
@@ -131,10 +138,23 @@ export interface Analysis {
   phases: Phase[];
   /** Detected moments (Upper 90 Position). Absent when not detected. */
   moments: Moment[];
-  /** Final merged ball path (hand estimate + flight track + manual keyframes + interpolation). */
+  /**
+   * Final ball path through the throwing motion: starts at Hands Break, ends EXACTLY at release (v3).
+   * Hand estimate (motion-compensated) + pixel-refined detections + manual keyframes + interpolation.
+   */
   ball: BallPoint[];
-  /** Raw automatic post-release flight track (before merge). */
+  /** Raw automatic detections (in-hand refinements and post-release points), before merge. */
   ballAuto: BallPoint[];
+  /** Post-release points (auto + manual), kept for reference only; drawn only with "Show post-release flight". */
+  ballFlight?: BallPoint[];
+  /** Start time of the ball path (ms). */
+  ballPathStart?: number;
+  /** Ball–hand separation measured in the pixels by the tracker (null = not measured). */
+  ballSeparation?: { t: number; conf: number } | null;
+  /** Which release was used and why. */
+  releaseInfo?: ReleaseInfo;
+  /** Researcher's manual "Mark release" (ms); wins over automatic release. */
+  releaseOverride?: number | null;
   /** User-placed keyframes. */
   ballManual: BallPoint[];
   /** Optional ball colour sampled from a user tap. */
@@ -175,8 +195,11 @@ export interface SessionRecord {
   opts?: { fps: 'auto' | number; model: 'lite' | 'full'; hand?: 'auto' | Handedness };
 }
 
-/** v1 = old 7-phase sequential model (set/load/stride/...); v2 = 3-lane overlapping model. */
-export const ANALYSIS_VERSION = 2;
+/**
+ * v1 = old 7-phase sequential model (set/load/stride/...); v2 = 3-lane overlapping model;
+ * v3 = ball path trimmed to hands break → release, reconciled release (releaseInfo), post-release kept in ballFlight.
+ */
+export const ANALYSIS_VERSION = 3;
 
 /** MediaPipe Pose landmark indices used by the analysis. */
 export const LM = {

@@ -11,6 +11,7 @@ export interface NormPoint { tr: number; x: number; y: number; conf: number; sou
 
 export function normalizePath(a: Analysis): NormPoint[] {
   const aspect = a.width / a.height;
+  // v3 paths end exactly at release, so the release point is the last path point.
   const rel = a.ball.find((p) => p.t >= a.events.release) ?? a.ball[a.ball.length - 1];
   if (!rel) return [];
   return a.ball.map((p) => ({
@@ -209,7 +210,6 @@ export function compareAnalyses(a: Analysis, b: Analysis, refName = 'the referen
     md('laybackRel', 'Max Layback → release', 'ms', ea.release - ea.maxLayback, eb.release - eb.maxLayback),
     md('relAngle', 'Release angle', '°', a.ballMetrics.releaseAngleDeg, b.ballMetrics.releaseAngleDeg, 1, 'Launch angle above horizontal.'),
     md('relHeight', 'Release height', '% body', a.ballMetrics.releaseHeight != null ? a.ballMetrics.releaseHeight * 100 : null, b.ballMetrics.releaseHeight != null ? b.ballMetrics.releaseHeight * 100 : null, 0),
-    md('apex', 'Ball rise after release', 'torso', a.ballMetrics.apexRise, b.ballMetrics.apexRise, 2),
     md('loadPath', 'Ball path length (hands break → release)', 'torso', a.ballMetrics.loadPathLength, b.ballMetrics.loadPathLength, 2, 'A long path can mean a big, looping backstroke; a short one a compact release.'),
     md('handSpeed', 'Peak hand speed', 'torso/s', a.peakWristSpeed, b.peakWristSpeed, 1),
     md('separation', 'Hip–shoulder separation (approx.)', '°', a.maxSeparationDeg, b.maxSeparationDeg, 0, 'Estimated from monocular depth; treat as a rough indicator.'),

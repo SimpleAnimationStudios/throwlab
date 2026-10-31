@@ -22,6 +22,10 @@ export interface DemoParams {
   seed: number;
   /** Ball speed in px/s at release. */
   ballSpeed: number;
+  /** Optional: torso lengths the QB walks/steps forward (whole body) while carrying the ball before the throw. */
+  stepUp?: number;
+  /** Optional: seconds of the step-up walk before the set (pre-roll). */
+  preRoll?: number;
 }
 
 export const DEMO_ATHLETE: DemoParams = {
@@ -34,6 +38,14 @@ export const DEMO_REFERENCE: DemoParams = {
   fps: 60, width: 1280, height: 720,
   tSet: 0.3, tLoad: 0.4, tStride: 0.3, tRotate: 0.12, tAccel: 0.09, tFollow: 0.4, tTail: 0.35,
   strideLen: 1.0, releaseAngle: 5, slotDrop: 0, torsoPx: 125, noise: 0.0012, seed: 11, ballSpeed: 2700,
+};
+
+/** "Step-up" demo: the QB walks forward ~2 torso lengths into the throw while carrying the ball. */
+export const DEMO_STEPUP: DemoParams = {
+  fps: 60, width: 1280, height: 720,
+  tSet: 0.35, tLoad: 0.5, tStride: 0.38, tRotate: 0.16, tAccel: 0.11, tFollow: 0.42, tTail: 0.3,
+  strideLen: 0.9, releaseAngle: 7, slotDrop: 10, torsoPx: 115, noise: 0.0015, seed: 23, ballSpeed: 2500,
+  stepUp: 2.2, preRoll: 0.6,
 };
 
 function rng(seed: number) {
@@ -67,11 +79,16 @@ export interface DemoClip {
 export function generateDemoThrow(p: DemoParams): DemoClip {
   const rand = rng(p.seed);
   const gauss = () => { const u = rand() || 1e-6, v = rand(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
-  const e0 = p.tSet, e1 = e0 + p.tLoad, e2 = e1 + p.tStride, e3 = e2 + p.tRotate, e4 = e3 + p.tAccel, e5 = e4 + p.tFollow;
+  const pre = p.preRoll ?? 0;
+  const e0 = pre + p.tSet, e1 = e0 + p.tLoad, e2 = e1 + p.tStride, e3 = e2 + p.tRotate, e4 = e3 + p.tAccel, e5 = e4 + p.tFollow;
   const end = e5 + p.tTail;
   const T = p.torsoPx, W = p.width, H = p.height;
   const ground = H * 0.9;
-  const hip0x = W * 0.3;
+  const stepPx = (p.stepUp ?? 0) * p.torsoPx;
+  const hip0x = W * 0.3 - stepPx * 0.75;
+  // Whole-body forward translation (stepping up in the pocket) from t=0 until the front foot lifts, with a gait bob.
+  const walk = (t: number) => stepPx * ss(0, e1, t);
+  const bob = (t: number) => (stepPx ? Math.abs(Math.sin(Math.PI * t * 3.2)) * 0.05 * p.torsoPx * (1 - ss(e0, e1, t)) : 0);
   const dt = 1 / p.fps;
   const frames: PoseFrame[] = [];
   const nFrames = Math.round(end * p.fps);
@@ -166,9 +183,10 @@ export function generateDemoThrow(p: DemoParams): DemoClip {
     pts[LM.lHeel] = off(frontAnkle, -0.08, 0.04); pts[LM.rHeel] = off(backAnkle, -0.06, 0.04);
     pts[LM.lFoot] = off(frontAnkle, 0.22, 0.05); pts[LM.rFoot] = off(backAnkle, 0.12, 0.05);
 
+    const gx = walk(t), gy = -bob(t);
     const lm: Landmark[] = pts.map((q, i) => ({
-      x: q.x / W + gauss() * p.noise,
-      y: q.y / H + gauss() * p.noise,
+      x: (q.x + gx) / W + gauss() * p.noise,
+      y: (q.y + gy) / H + gauss() * p.noise,
       z: q.z / W,
       v: [12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32].includes(i) ? 0.9 : 0.98,
     }));

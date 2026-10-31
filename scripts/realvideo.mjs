@@ -29,7 +29,15 @@ const summary = await page.evaluate(async (id) => {
   window.__frames = { frames: a.frames, meta: { width: a.width, height: a.height, fps: a.fps } };
   return { fps: a.fps, dur: a.durationMs, w: a.width, h: a.height, hand: a.handedness, det: a.detectionRate, events: a.events,
     phases: a.phases.map((p) => [p.key, Math.round(p.start), Math.round(p.end), +p.confidence.toFixed(2)]), ballAuto: a.ballAuto.length,
-    flight: a.ballMetrics, notes: a.notes, peak: a.peakWristSpeed, sep: a.maxSeparationDeg, throwDir: a.throwDir };
+    flight: a.ballMetrics, ballStats: (() => {
+      const b = a.ball || [], rel = a.events.release, T = a.torsoLen || 0.2, asp = a.width / a.height;
+      let jit = 0, n = 0;
+      for (let i = 2; i < b.length; i++) { jit += Math.hypot((b[i].x - 2 * b[i - 1].x + b[i - 2].x) * asp, b[i].y - 2 * b[i - 1].y + b[i - 2].y) / T; n++; }
+      const src = {}; for (const p of b) src[p.source] = (src[p.source] || 0) + 1;
+      return { points: b.length, first: b[0] && Math.round(b[0].t), last: b.length ? Math.round(b[b.length - 1].t) : null, release: Math.round(rel),
+        postRelease: b.filter((p) => p.t > rel + 0.5).length, endsAtRelease: b.length ? Math.abs(b[b.length - 1].t - rel) < 0.5 : false,
+        jitterTorso: n ? +(jit / n).toFixed(4) : null, sources: src, releaseInfo: a.releaseInfo || null, pathStart: a.ballPathStart ?? null };
+    })(), notes: a.notes, peak: a.peakWristSpeed, sep: a.maxSeparationDeg, throwDir: a.throwDir };
 }, id);
 console.log(JSON.stringify(summary));
 const fr = await page.evaluate(() => JSON.stringify(window.__frames));

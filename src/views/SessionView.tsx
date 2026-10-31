@@ -1,4 +1,4 @@
-import { Activity, ArrowLeft, Crosshair, Download, Eraser, EyeOff, Footprints, GitCompareArrows, Info, MousePointerClick, Radar, Sparkles, Target, Trash2, Wand2 } from 'lucide-react';
+import { Activity, ArrowLeft, Crosshair, Download, Eraser, EyeOff, Flag, Footprints, GitCompareArrows, Info, MousePointerClick, Radar, Sparkles, Target, Trash2, Wand2 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { buildAnalysis, rebuildBall } from '../analysis/analyze';
 import { normalizePath } from '../analysis/compare';
@@ -96,14 +96,16 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
     let v: HTMLVideoElement | null = null;
     try {
       v = await loadVideo(rec.video);
-      const seed = fromManual ? [...a.ballManual].filter((p) => p.t >= a.events.release).pop() ?? [...a.ballManual].pop() : undefined;
-      if (fromManual && !seed) { toast('Tap the ball on a frame after release first', 'err'); return; }
+      // The most recent tap teaches the tracker the ball's colour.
+      const seed = fromManual ? [...a.ballManual].sort((p, q) => p.t - q.t).filter((p) => p.t <= a.events.release).pop() ?? [...a.ballManual].pop() : undefined;
+      if (fromManual && !seed) { toast('Tap the ball on one frame first (ideally while it is in the hand)', 'err'); return; }
       const res = await runBallTracking(v, a, seed ? { t: seed.t, x: seed.x, y: seed.y } : undefined, (f) => setTracking(f));
-      const keep = a.ballAuto.filter((p) => p.t <= res.startT);
-      const next = rebuildBall({ ...a, ballAuto: [...(seed ? keep : []), ...res.points], ballColor: res.color ?? a.ballColor });
+      const next = rebuildBall({ ...a, ballAuto: res.points, ballColor: res.color ?? a.ballColor, ballSeparation: res.separation });
       await persist(next);
-      const n = res.points.filter((p) => p.source === 'auto').length;
-      toast(n ? `Tracked ${n} ball positions` : 'Could not follow the ball — add more taps', n ? 'ok' : 'err');
+      const n = res.points.filter((p) => p.source === 'auto' && p.t <= next.events.release).length;
+      const ri = next.releaseInfo;
+      toast(n ? `Refined ${n} in-hand ball positions · release from ${ri?.source === 'ball-separation' ? 'ball–hand separation' : ri?.source === 'manual' ? 'your mark' : 'hand speed'}`
+        : res.color ? 'Could not find the ball near the hand — path stays on the hand estimate' : 'No ball colour yet — tap the ball once, then “Re-track using my tap”', n ? 'ok' : 'err');
     } catch (e: any) {
       toast(`Tracking failed: ${e?.message ?? e}`, 'err');
     } finally {
@@ -133,7 +135,11 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
   ];
   const rel = (t: number | null) => (t != null ? Math.round(ev.release - t) : '—');
   const bm = a.ballMetrics;
-  const flightConf = bm.flightPoints ? bm.flightConfidence : 0;
+  const flightConf = bm.pathConfidence ?? (bm.flightPoints ? bm.flightConfidence : 0);
+  const ri = a.releaseInfo;
+  const relSrc = ri?.source === 'ball-separation' ? 'ball–hand separation' : ri?.source === 'manual' ? 'marked manually' : 'peak hand speed';
+  const markRelease = async () => { await persist(rebuildBall({ ...a, releaseOverride: Math.round(clock.time * 100) / 100 })); toast('Release marked — ball path now ends here'); };
+  const resetRelease = async () => { await persist(rebuildBall({ ...a, releaseOverride: null })); toast('Release back to automatic'); };
 
   return (
     <div className="fade-in">
@@ -166,7 +172,7 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
           )}
           <div className="stage-wrap">
             <Stage ref={stageRef} analysis={a} video={rec.video} isDemo={rec.isDemo} time={clock.time} playing={clock.playing} rate={clock.rate}
-              overlays={overlays} motionOnly={!settings.showVideo} accent={accent} editBall={edit} onTap={onTap} maxHeight="68vh"
+              overlays={overlays} motionOnly={!settings.showVideo} showFlight={settings.showPostRelease} accent={accent} editBall={edit} onTap={onTap} maxHeight="68vh"
               hud={edit ? <span className="hud-chip" style={{ color: 'var(--accent)' }}><MousePointerClick size={13} />Tap the ball</span> : null} />
           </div>
           <Transport clock={clock} timeLabel={timeLabel} onRelease={() => clock.seek(a.events.release)}
@@ -224,23 +230,33 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
           {tab === 'ball' && (
             <>
               <div className="card">
-                <div className="card-h"><h3>Ball path</h3><ConfBadge c={flightConf} prefix="Flight: " /></div>
+                <div className="card-h"><h3>Ball path</h3><ConfBadge c={flightConf} prefix="Path: " /></div>
                 <div className="card-b col">
                   <PathPlot paths={[{ points: path, color: accent, label: rec.name }]} tr={clock.time - a.events.release} height={230} />
+                  <div className="row wrap" style={{ fontSize: 12, gap: 8 }} data-testid="release-info">
+                    <span className="badge">Hands break → release</span>
+                    <span>Ends at release <b className="num">{Math.round(a.events.release)} ms</b> · {relSrc}{ri ? ` (${Math.round(ri.confidence * 100)}%)` : ''}</span>
+                    {ri && ri.source !== 'wrist-speed' && <span className="faint">hand-speed peak {Math.round(ri.wristT)} ms</span>}
+                    {ri?.separationT != null && ri.source !== 'ball-separation' && <span className="faint">ball separation {Math.round(ri.separationT)} ms ({Math.round(ri.separationConf * 100)}%)</span>}
+                  </div>
                   <div className="legend">
                     <span><i style={{ background: accent }} />Tracked</span>
                     <span><i style={{ background: `repeating-linear-gradient(90deg, ${accent} 0 4px, transparent 4px 7px)` }} />Interpolated / uncertain</span>
                     <span><i style={{ background: '#fff', width: 8, height: 8, borderRadius: 2 }} />Manual keyframe</span>
                   </div>
                   <div className="metric-grid">
-                    <Metric k="Release angle" v={fmtNum(bm.releaseAngleDeg, 1)} u="°" s={bm.releaseAngleSource === 'flight' ? 'from ball flight' : bm.releaseAngleSource === 'hand' ? 'estimated from hand' : 'not measurable'} />
+                    <Metric k="Release angle" v={fmtNum(bm.releaseAngleDeg, 1)} u="°" s={bm.releaseAngleSource === 'flight' ? 'from ball flight' : bm.releaseAngleSource === 'hand' ? 'path direction into release' : 'not measurable'} />
                     <Metric k="Release height" v={bm.releaseHeight != null ? (bm.releaseHeight * 100).toFixed(0) : '—'} u="% body" />
-                    <Metric k="Rise after release" v={fmtNum(bm.apexRise, 2)} u="torso" />
-                    <Metric k="Load → release path" v={fmtNum(bm.loadPathLength, 2)} u="torso" />
+                    <Metric k="Path points" v={String(bm.pathPoints ?? a.ball.length)} u="" s="hands break → release" />
+                    <Metric k="Hands break → release path" v={fmtNum(bm.loadPathLength, 2)} u="torso" />
                   </div>
                   <div className="note info"><Info size={15} /><span>
-                    {rec.isDemo ? 'Demo ball path is synthetic ground truth.' : <>In-hand path is estimated from the hand landmarks. After release, {bm.flightPoints} flight positions were found (avg confidence {(flightConf * 100).toFixed(0)}%). Ball detection is motion-based and can lose a fast or small ball — check it and correct with taps.</>}
+                    {rec.isDemo ? 'Demo ball path is synthetic ground truth, cut at release.' : <>The path covers the throwing motion only: it starts at Hands Break and ends exactly at release (pre-throw drop/step-up and post-release flight are excluded). {a.ballColor ? 'In-hand positions are refined from the pixels near the hand where the ball was found; the rest is estimated from the hand landmarks, compensated for body movement.' : 'Positions are estimated from the hand landmarks, compensated for body movement. Tap the ball once and re-track to refine them from the pixels.'}</>}
                   </span></div>
+                  <label className="row" style={{ fontSize: 12, gap: 6, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={settings.showPostRelease} onChange={(e) => setSettings({ showPostRelease: e.target.checked })} />
+                    Show post-release flight on the video ({bm.flightPoints} stored points; not part of the path)
+                  </label>
                 </div>
               </div>
               <div className="card">
@@ -249,10 +265,15 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
                   {!canEditBall ? <span className="muted" style={{ fontSize: 13 }}>Editing is available for real video clips.</span> : (
                     <>
                       <button className={`btn ${edit ? 'on' : ''}`} onClick={() => setEdit(!edit)}><Crosshair size={15} />{edit ? 'Editing — tap the ball on the video' : 'Edit ball (E)'}</button>
-                      <span className="faint" style={{ fontSize: 12 }}>In edit mode, each tap places the ball on the current frame and advances one frame. Then re-track from your last tap.</span>
+                      <span className="faint" style={{ fontSize: 12 }}>In edit mode, each tap places the ball on the current frame and advances one frame. A tap also teaches the tracker the ball's colour — then re-track.</span>
                       <div className="row wrap">
-                        <button className="btn sm" disabled={tracking != null} onClick={() => track(true)}><Wand2 size={14} />Re-track from last tap</button>
-                        <button className="btn sm" disabled={tracking != null} onClick={() => track(false)}><Radar size={14} />Auto-track from release</button>
+                        <button className="btn sm" disabled={tracking != null} onClick={() => track(true)}><Wand2 size={14} />Re-track using my tap</button>
+                        <button className="btn sm" disabled={tracking != null} onClick={() => track(false)}><Radar size={14} />Auto-track</button>
+                      </div>
+                      <div className="row wrap" data-testid="release-edit">
+                        <button className="btn sm" onClick={markRelease} title="Set the release to the current frame; the ball path will end here"><Flag size={14} />Mark release here</button>
+                        {a.releaseOverride != null && <button className="btn sm ghost" onClick={resetRelease}><Eraser size={14} />Auto release</button>}
+                        <span className="faint num" style={{ fontSize: 12 }}>now {Math.round(a.events.release)} ms · {relSrc}</span>
                       </div>
                       {tracking != null && <div className="progress"><i style={{ width: `${tracking * 100}%` }} /></div>}
                       {a.ballManual.length > 0 && (

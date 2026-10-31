@@ -443,3 +443,4 @@ i.diamond { display: inline-block; width: 9px; height: 9px; transform: rotate(45
 .import-row input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); flex: none; }
 .drop-zone { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(6, 8, 12, .78); pointer-events: none; }
 .drop-zone > div { border: 2px dashed var(--accent); border-radius: 20px; padding: 40px 56px; color: var(--accent); font-weight: 700; font-size: 18px; display: flex; gap: 12px; align-items: center; background: rgba(200, 255, 61, .06); }
+.note.warn { background: rgba(255, 180, 60, .06); border-color: rgba(255, 180, 60, .3); }

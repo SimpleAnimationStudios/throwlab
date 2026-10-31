@@ -49,14 +49,15 @@ export interface PhaseDelta {
 
 const sub = (x: number | null, y: number | null) => (x != null && y != null ? x - y : null);
 
-export function phaseDeltas(a: Analysis, b: Analysis): PhaseDelta[] {
+export function phaseDeltas(a: Analysis, b: Analysis, anchors?: { a: number; b: number }): PhaseDelta[] {
+  const ra = anchors ? anchors.a : a.events.release, rb = anchors ? anchors.b : b.events.release;
   const tol = 1000 / Math.min(a.fps, b.fps);
   return PHASE_ORDER.map((key) => {
     const pa = a.phases.find((p) => p.key === key) ?? null;
     const pb = b.phases.find((p) => p.key === key) ?? null;
     const durA = pa ? pa.duration : null, durB = pb ? pb.duration : null;
-    const startRelA = pa ? pa.start - a.events.release : null, startRelB = pb ? pb.start - b.events.release : null;
-    const endRelA = pa ? pa.end - a.events.release : null, endRelB = pb ? pb.end - b.events.release : null;
+    const startRelA = pa ? pa.start - ra : null, startRelB = pb ? pb.start - rb : null;
+    const endRelA = pa ? pa.end - ra : null, endRelB = pb ? pb.end - rb : null;
     const delta = sub(durA, durB);
     const deltaPct = delta != null && durB ? (delta / durB) * 100 : null;
     let verdict: Verdict = 'missing';
@@ -95,9 +96,9 @@ export function overlapDeltas(a: Analysis, b: Analysis): OverlapDelta[] {
 }
 
 /** Upper 90 time relative to release (ms, negative = before release); null if not detected. */
-export function upper90Rel(a: Analysis): number | null {
+export function upper90Rel(a: Analysis, anchor?: number): number | null {
   const m = a.moments?.find((x) => x.key === 'upper90');
-  return m ? m.t - a.events.release : null;
+  return m ? m.t - (anchor ?? a.events.release) : null;
 }
 
 function interpAt(pts: NormPoint[], tr: number): { x: number; y: number } | null {
@@ -193,20 +194,21 @@ function md(key: string, label: string, unit: string, a: number | null, b: numbe
   return { key, label, unit, a, b, delta: a != null && b != null ? a - b : null, digits, hint };
 }
 
-export function compareAnalyses(a: Analysis, b: Analysis, refName = 'the reference'): Comparison {
-  const phases = phaseDeltas(a, b);
+/** anchors: optional sync-point times (ms) in each clip; phase start/end and Upper 90 are then relative to that point (default: release). */
+export function compareAnalyses(a: Analysis, b: Analysis, refName = 'the reference', anchors?: { a: number; b: number }): Comparison {
+  const phases = phaseDeltas(a, b, anchors);
   const pathA = normalizePath(a), pathB = normalizePath(b);
   const path = pathDeviation(pathA, pathB);
   const ea = a.events, eb = b.events;
   const rel = (x: number | null, r: number) => (x != null ? r - x : null);
-  const u90 = { a: upper90Rel(a), b: upper90Rel(b), delta: null as number | null };
+  const u90 = { a: upper90Rel(a, anchors?.a), b: upper90Rel(b, anchors?.b), delta: null as number | null };
   u90.delta = sub(u90.a, u90.b);
   const overlaps = overlapDeltas(a, b);
   const metrics: MetricDelta[] = [
     md('motion', 'Hands break → release', 'ms', rel(ea.handsBreak ?? ea.motionStart, ea.release), rel(eb.handsBreak ?? eb.motionStart, eb.release), 0, 'Total time from separating the hands to letting the ball go.'),
     md('strideRel', 'Front Stride start → release', 'ms', rel(ea.strideStart, ea.release), rel(eb.strideStart, eb.release)),
     md('plantRel', 'Front-Foot Plant → release', 'ms', rel(ea.footPlant, ea.release), rel(eb.footPlant, eb.release), 0, 'Shorter usually means a quicker, more connected delivery.'),
-    md('u90Rel', 'Upper 90 → release', 'ms', u90.a != null ? -u90.a : null, u90.b != null ? -u90.b : null, 0, 'How long the ball takes from the Upper 90 Position to release (approx.).'),
+    md('u90Rel', 'Upper 90 → release', 'ms', upper90Rel(a) != null ? -upper90Rel(a)! : null, upper90Rel(b) != null ? -upper90Rel(b)! : null, 0, 'How long the ball takes from the Upper 90 Position to release (approx.).'),
     md('laybackRel', 'Max Layback → release', 'ms', ea.release - ea.maxLayback, eb.release - eb.maxLayback),
     md('relAngle', 'Release angle', '°', a.ballMetrics.releaseAngleDeg, b.ballMetrics.releaseAngleDeg, 1, 'Launch angle above horizontal.'),
     md('relHeight', 'Release height', '% body', a.ballMetrics.releaseHeight != null ? a.ballMetrics.releaseHeight * 100 : null, b.ballMetrics.releaseHeight != null ? b.ballMetrics.releaseHeight * 100 : null, 0),

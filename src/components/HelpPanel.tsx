@@ -53,8 +53,8 @@ export function HelpPanel({ onClose, welcome }: { onClose: () => void; welcome?:
           <div className="shortcuts">
             {[
               ['Play / pause', 'Space'], ['Next / previous frame', '→ / ←'], ['Jump 10 frames', 'Shift + → / ←'], ['Slower / faster', '[ / ]'],
-              ['Jump to release', 'R'], ['Jump to phase start', '1 … 7'], ['Toggle skeleton', 'S'], ['Toggle ball trail', 'B'], ['Toggle joint angles', 'A'], ['Video / motion only', 'V'],
-              ['Ball edit mode', 'E'], ['Start / end', 'Home / End'], ['Overlay mode (compare)', 'O'], ['Glossary', 'G'], ['Help', '?'],
+              ['Jump to release', 'R'], ['Jump to phase start', '1 … 7'], ['Toggle skeleton (not in Compare)', 'S'], ['Toggle ball trail', 'B'], ['Toggle joint angles', 'A'], ['Video / motion only', 'V'],
+              ['Ball edit mode', 'E'], ['Start / end', 'Home / End'], ['Overlay mode (compare)', 'O'], ['Compare: set sync point (sync the two frames shown)', 'S'], ['Compare: nudge reference −1 / +1 frame', '[ / ]'], ['Compare: play / pause both · step both', 'Space · ← / →'], ['Glossary', 'G'], ['Help', '?'],
             ].map(([a, b]) => <div key={a}><span>{a}</span><span className="kbd">{b}</span></div>)}
           </div>
         )}

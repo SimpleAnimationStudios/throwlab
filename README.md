@@ -113,3 +113,22 @@ The ball path is now put in time order (one point per frame), spikes are removed
 clip, so the carry at the chest is a smooth curve instead of a scribble. Choose **Path smoothing: Low / Medium / High**
 in the Ball path tab (saved with the session and in JSON). The raw, unsmoothed path is kept for research (`ballRaw`).
 The path still ends exactly at release.
+
+## Compare: full clips and sync modes (v8)
+
+Compare now shows **both full clips** — nothing is trimmed to a window around the throw. Each clip has its own
+full-length timeline (phase lanes + Release / Plant / Layback markers), plus a shared aligned timeline that spans
+the union of both clips.
+
+- **Auto sync** — align on Release (default), Front-foot plant, Max layback, Hands break / start of motion, or
+  Ball path start. The offset is shown in ms. If the event isn't detected in a clip, it falls back to Release
+  with a notice and a "Switch to Manual" button.
+- **Manual sync** — scrub each clip on its own timeline (only that clip moves), then *Sync these frames* (S) or
+  *Set sync point* per clip. Nudge ±1 / ±10 frames, ±100 ms, `[` / `]`, or type the offset. Saved per pair.
+- **Full footage** — both clips play from their own starts at the same time, one transport, shared speed, loop.
+
+In synced playback the clip that reaches the sync point first waits on its first frame and the one that ends first
+holds its last frame. Videos are drift-corrected to ~1 frame (rate nudge, then seek). Phase timing in the table is
+relative to the chosen sync point; metrics, insights and the ball-path comparison stay release-based.
+Mode, event and per-pair offsets persist in local settings (no JSON schema change).
+Screenshots: `screenshots/v8-*.png` (`node scripts/screens-v8.mjs clipA.mp4 clipB.mp4`).

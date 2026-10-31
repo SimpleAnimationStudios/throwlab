@@ -190,3 +190,13 @@ Fix:
 - UI: `LoadJsonButton`, `ImportDialog` (preview, duplicate choice, writes to IndexedDB), `SaveLibraryDialog`. Library handles drag-and-drop. `AttachVideoButton` in Session Review links a clip again. The Stage falls back to Motion only when a non-demo record has no video.
 - `Modal` now renders through a portal to `<body>`. The `.fade-in` transform on page roots was trapping `position: fixed` overlays, which pushed modals off-screen on tall mobile pages.
 - Tests: `tests/jsonio.test.ts` covers round-trip, validation, older versions and duplicates. `scripts/screens-v4.mjs` covers the end-to-end browser flow.
+
+## Compare sync (v8) — `src/lib/compareSync.ts`
+
+Master clock τ (ms) lives on clip A's axis, origin at A's sync point: `tA = τ + syncA`, `tB = τ + syncA + offset`.
+`computeAutoSync` derives `offset = event(B) − event(A)` with fallback (event → Release → starts). Manual stores
+`{offset, markA, markB}` per pair in `settings.comparePairs`. Independent uses `syncA = offset = 0`.
+`unionRange` spans both full clips; `clipTimes` clamps and reports held start/end frames. The rAF `useClock`
+is the master (works without video); each `Stage` gets `driftTol ≈ 1 frame` and corrects its `<video>` by a
+small playbackRate nudge, seeking only past ~3 frames. `compareAnalyses(a, b, name, anchors?)` makes phase
+start/end and Upper 90 relative to the sync anchors for the timing table. Tests: `tests/compareSync.test.ts`.

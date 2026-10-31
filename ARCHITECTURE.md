@@ -200,3 +200,6 @@ Master clock τ (ms) lives on clip A's axis, origin at A's sync point: `tA = τ 
 is the master (works without video); each `Stage` gets `driftTol ≈ 1 frame` and corrects its `<video>` by a
 small playbackRate nudge, seeking only past ~3 frames. `compareAnalyses(a, b, name, anchors?)` makes phase
 start/end and Upper 90 relative to the sync anchors for the timing table. Tests: `tests/compareSync.test.ts`.
+
+## Compare ball path views (v9) — `src/analysis/pathViews.ts`, `src/components/ComparePathViews.tsx`
+Pure helpers: `normalizeFull` (torso-normalized full path, origin at start or release, optional flight), `buildSeries` (cumulative distance, x, y, speed vs t), `alignShift` (sync event / start / none), `startToRelease`, `durationDiff`, `pathMarkers`, `sampleAt`, `dotAt` (moving dot with before/after holds), `pathBounds`. Settings: `comparePathView`, `compareTimeAlign`, `compareTimingMetric`, `comparePathFlight`. The Animated view reuses the compare `useClock` and `clipTimes`, so it shares the video transport. Tests: `tests/pathViews.test.ts`.

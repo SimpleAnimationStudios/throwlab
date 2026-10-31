@@ -132,3 +132,12 @@ holds its last frame. Videos are drift-corrected to ~1 frame (rate nudge, then s
 relative to the chosen sync point; metrics, insights and the ball-path comparison stay release-based.
 Mode, event and per-pair offsets persist in local settings (no JSON schema change).
 Screenshots: `screenshots/v8-*.png` (`node scripts/screens-v8.mjs clipA.mp4 clipB.mp4`).
+
+## Compare: ball path views (v9)
+The Compare ball path card has a view switcher (remembered in settings):
+- **Release-aligned**: the original chart; both paths are shifted so their releases meet at the crosshair.
+- **Full motion**: each whole path (ball in hands → own release, optional dimmed post-release flight), from a shared origin at the path start. No forced common finish.
+- **Side by side**: one chart per throw, same scale.
+- **Timing**: distance along path (or speed) vs time, plus x(t) and y(t), aligned on the compare sync event, on the path start, or true clip time. Markers: start, hands break, front-foot plant, max layback, release. Start→release durations and the difference in ms are shown.
+- **Animated**: both ball dots move along their paths in real time, driven by the compare master clock (follows the videos and the sync mode), with trails, play/pause/restart, speed and per-ball time readouts.
+Units are torso lengths of each thrower, so different resolutions/framing compare. Path metrics (deviation, shape, largest gap) keep their release-aligned definitions and are labelled as such. Screenshot script: `scripts/screens-v9.mjs`.

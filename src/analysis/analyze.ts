@@ -26,6 +26,7 @@ export function buildAnalysis(frames: PoseFrame[], meta: VideoMeta, opts: BuildO
     frames,
     events: det.events,
     phases: det.phases,
+    moments: det.moments,
     ball: [],
     ballAuto: opts.ballAuto ?? [],
     ballManual: opts.ballManual ?? [],

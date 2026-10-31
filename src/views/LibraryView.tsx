@@ -1,6 +1,7 @@
 import { ArrowRightLeft, Camera, Download, FlaskConical, GitCompareArrows, Pencil, Star, Trash2, Upload, Users, Video } from 'lucide-react';
 import { useState } from 'react';
-import { PHASE_META, SessionKind, SessionRecord } from '../analysis/types';
+import { SessionKind, SessionRecord } from '../analysis/types';
+import { MiniLanes } from '../components/Timeline';
 import { Empty, Modal, Segmented, useToast } from '../components/ui';
 import { fmtDate } from '../lib/format';
 import { downloadBlob } from '../lib/video';
@@ -19,7 +20,8 @@ export function LibraryView({ initialTab }: { initialTab?: SessionKind }) {
   const hasDemo = sessions.some((s) => s.isDemo);
   const activeRef = refs.find((r) => r.id === settings.activeReferenceId);
   const analyzed = mine.filter((s) => s.analysis);
-  const bestPlant = analyzed.length ? Math.min(...analyzed.map((s) => s.analysis!.events.release - s.analysis!.events.footPlant)) : null;
+  const plants = analyzed.map((s) => s.analysis!.events).filter((e) => e.footPlant != null).map((e) => e.release - e.footPlant!);
+  const bestPlant = plants.length ? Math.min(...plants) : null;
 
   const tryDemo = async () => { await loadDemo(); toast('Demo data loaded — clearly marked as synthetic.'); };
 
@@ -123,7 +125,8 @@ function SessionCard({ s, active, onOpen, onStar, onCompare, onRename, onMove, o
 }) {
   const a = s.analysis;
   const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn(); };
-  const total = a ? a.phases[a.phases.length - 1].end - a.phases[0].start : 0;
+  const r0 = a && a.phases.length ? Math.min(...a.phases.map((p) => p.start)) : 0;
+  const r1 = a ? Math.max(a.events.release + 120, ...a.phases.map((p) => p.end)) : 1;
   return (
     <article className="card scard fade-in" onClick={onOpen} tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(); }} aria-label={s.name}>
       <div className="scard-thumb">
@@ -144,12 +147,10 @@ function SessionCard({ s, active, onOpen, onStar, onCompare, onRename, onMove, o
         <div className="faint" style={{ fontSize: 12 }}>{s.athlete ? `${s.athlete} · ` : ''}{fmtDate(s.createdAt)}{a ? ` · ${a.fps} fps` : ''}</div>
         {a && (
           <>
-            <div className="minibar" title="Phase timing">
-              {a.phases.map((p) => <i key={p.key} style={{ width: `${(p.duration / (total || 1)) * 100}%`, background: PHASE_META[p.key].color }} />)}
-            </div>
+            <div title="Phase timing — Footwork, Body, Arm lanes; white line = Release"><MiniLanes phases={a.phases} moments={a.moments ?? []} events={a.events} range={[r0, r1]} /></div>
             <div className="row" style={{ fontSize: 12, gap: 14 }}>
-              <span className="muted">Plant→rel <b className="num" style={{ color: 'var(--text)' }}>{Math.round(a.events.release - a.events.footPlant)}</b> ms</span>
-              <span className="muted">Motion <b className="num" style={{ color: 'var(--text)' }}>{Math.round(a.events.release - a.events.motionStart)}</b> ms</span>
+              <span className="muted">Plant→rel <b className="num" style={{ color: 'var(--text)' }}>{a.events.footPlant != null ? Math.round(a.events.release - a.events.footPlant) : '—'}</b> ms</span>
+              <span className="muted">Break→rel <b className="num" style={{ color: 'var(--text)' }}>{Math.round(a.events.release - (a.events.handsBreak ?? a.events.motionStart))}</b> ms</span>
             </div>
           </>
         )}

@@ -1,6 +1,6 @@
 import { Comparison, NormPoint } from '../analysis/compare';
 import { nearestIndex } from '../analysis/signal';
-import { Analysis, PHASE_META, SessionRecord } from '../analysis/types';
+import { Analysis, EVENT_META, LANES, LANE_ROWS, MOMENT_META, PHASE_META, SessionRecord } from '../analysis/types';
 import { containRect, drawBallTrail, drawDemoBackground, drawSkeleton } from './draw';
 
 function stripAnalysis(a: Analysis) {
@@ -9,7 +9,7 @@ function stripAnalysis(a: Analysis) {
 
 export function exportSessionJSON(s: SessionRecord): Blob {
   const out = {
-    format: 'throwlab.session', version: 1, exportedAt: new Date().toISOString(),
+    format: 'throwlab.session', version: 2, phaseModel: 'v2: 3 overlapping lanes (footwork/body/arm) + Upper 90 moment', exportedAt: new Date().toISOString(),
     id: s.id, name: s.name, kind: s.kind, athlete: s.athlete, isDemo: !!s.isDemo, createdAt: new Date(s.createdAt).toISOString(),
     landmarkFormat: 'frames[].lm = 33 × [x, y, z, visibility] (MediaPipe normalized image coords) or null',
     analysis: s.analysis ? stripAnalysis(s.analysis) : null,
@@ -19,11 +19,11 @@ export function exportSessionJSON(s: SessionRecord): Blob {
 
 export function exportComparisonJSON(a: SessionRecord, b: SessionRecord, c: Comparison): Blob {
   const out = {
-    format: 'throwlab.comparison', version: 1, exportedAt: new Date().toISOString(),
-    athlete: { id: a.id, name: a.name, isDemo: !!a.isDemo, events: a.analysis?.events, phases: a.analysis?.phases, ballMetrics: a.analysis?.ballMetrics },
-    reference: { id: b.id, name: b.name, isDemo: !!b.isDemo, events: b.analysis?.events, phases: b.analysis?.phases, ballMetrics: b.analysis?.ballMetrics },
+    format: 'throwlab.comparison', version: 2, exportedAt: new Date().toISOString(),
+    athlete: { id: a.id, name: a.name, isDemo: !!a.isDemo, events: a.analysis?.events, phases: a.analysis?.phases, moments: a.analysis?.moments, ballMetrics: a.analysis?.ballMetrics },
+    reference: { id: b.id, name: b.name, isDemo: !!b.isDemo, events: b.analysis?.events, phases: b.analysis?.phases, moments: b.analysis?.moments, ballMetrics: b.analysis?.ballMetrics },
     alignment: 'Clips aligned on release; ball paths in torso lengths relative to release point (+x toward target, +y up).',
-    phaseDeltas: c.phases, metrics: c.metrics, pathDeviation: c.path, insights: c.insights,
+    phaseDeltas: c.phases, overlaps: c.overlaps, upper90RelRelease: c.upper90, metrics: c.metrics, pathDeviation: c.path, insights: c.insights,
     pathAthlete: c.pathA, pathReference: c.pathB,
   };
   return new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
@@ -84,7 +84,7 @@ export function renderComparisonPNG(opts: {
 }): Promise<Blob> {
   const { a, b, cmp, tr } = opts;
   const A = a.analysis!, B = b.analysis!;
-  const W = 1600, H = 1060;
+  const W = 1600, H = 1320;
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const ctx = c.getContext('2d')!;
@@ -112,48 +112,81 @@ export function renderComparisonPNG(opts: {
   panel(ctx, 40 + 2 * fw + 32, fy, W - (40 + 2 * fw + 32) - 40, fh, 'Ball path');
   drawPlot(ctx, cmp.pathA, cmp.pathB, 40 + 2 * fw + 40, fy + 38, W - (40 + 2 * fw + 32) - 56, fh - 46);
 
-  // Dual timeline
-  const ty = fy + fh + 20;
-  panel(ctx, 40, ty, W - 80, 150, 'Phase timing — aligned on release');
-  const lo = Math.min(A.phases[0].start - A.events.release, B.phases[0].start - B.events.release);
-  const hi = Math.max(A.phases[6].end - A.events.release, B.phases[6].end - B.events.release);
+  // Three-lane timeline: athlete solid, reference ghost (thin, outlined), aligned on release
+  const ty = fy + fh + 20, th = 290;
+  panel(ctx, 40, ty, W - 80, th, 'Phase timing — 3 lanes, aligned on release (solid = you, outline = reference)');
+  const all = [A, B].flatMap((an) => an.phases.map((p) => [p.start - an.events.release, p.end - an.events.release]));
+  const lo = Math.min(-600, ...all.map((x) => x[0])) - 40;
+  const hi = Math.max(150, ...all.map((x) => x[1])) + 40;
   const tx0 = 170, tx1 = W - 60;
   const TX = (t: number) => tx0 + ((t - lo) / (hi - lo)) * (tx1 - tx0);
-  [[A, a.name, C.user], [B, b.name, C.ref]].forEach(([an, nm, col], k) => {
-    const AN = an as Analysis;
-    const yy = ty + 44 + k * 40;
-    ctx.fillStyle = col as string; ctx.font = F(650, 13); ctx.fillText(String(nm).slice(0, 16), 60, yy + 19);
-    for (const p of AN.phases) {
-      const x0 = TX(p.start - AN.events.release), x1 = TX(p.end - AN.events.release);
-      ctx.fillStyle = PHASE_META[p.key].color; ctx.fillRect(x0, yy, Math.max(1.5, x1 - x0 - 1), 28);
-      if (x1 - x0 > 50) { ctx.fillStyle = 'rgba(0,0,0,0.78)'; ctx.font = F(700, 11); ctx.fillText(PHASE_META[p.key].short, x0 + 6, yy + 18); }
-    }
+  let ly = ty + 44;
+  const subH = 34;
+  for (const ln of LANES) {
+    const nRows = LANE_ROWS[ln.key];
+    ctx.fillStyle = 'rgba(255,255,255,0.03)'; ctx.fillRect(tx0, ly, tx1 - tx0, nRows * subH);
+    ctx.fillStyle = C.text2; ctx.font = F(700, 12); ctx.fillText(ln.label.toUpperCase(), 60, ly + 20);
+    [A, B].forEach((AN, k) => {
+      for (const p of AN.phases.filter((q) => q.lane === ln.key)) {
+        const meta = PHASE_META[p.key];
+        const x0 = TX(p.start - AN.events.release), x1 = TX(p.end - AN.events.release);
+        const y0 = ly + meta.row * subH + (k === 0 ? 2 : 22), hh = k === 0 ? 18 : 9;
+        ctx.globalAlpha = p.approx ? 0.5 : 1;
+        if (k === 0) { ctx.fillStyle = meta.color; ctx.fillRect(x0, y0, Math.max(1.5, x1 - x0 - 1), hh); }
+        else { ctx.strokeStyle = meta.color; ctx.setLineDash([3, 3]); ctx.strokeRect(x0, y0, Math.max(1.5, x1 - x0 - 1), hh); ctx.setLineDash([]); }
+        if (k === 0 && x1 - x0 > 70) { ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.font = F(700, 11); ctx.fillText(meta.short + (p.approx ? ' ~' : ''), x0 + 5, y0 + 13); }
+        ctx.globalAlpha = 1;
+      }
+      const u = AN.moments?.find((m) => m.key === 'upper90');
+      if (ln.key === 'arm' && u) {
+        const x = TX(u.t - AN.events.release), y = ly + MOMENT_META.upper90.row * subH + (k === 0 ? 11 : 26), r = k === 0 ? 7 : 5;
+        ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath();
+        if (k === 0) { ctx.fillStyle = MOMENT_META.upper90.color; ctx.fill(); } else { ctx.strokeStyle = MOMENT_META.upper90.color; ctx.stroke(); }
+      }
+    });
+    ly += nRows * subH + 6;
+  }
+  const lineTop = ty + 40, lineBot = ly;
+  const vline = (t: number, col: string, dash: number[], w = 1.5) => { ctx.strokeStyle = col; ctx.lineWidth = w; ctx.setLineDash(dash); ctx.beginPath(); ctx.moveTo(TX(t), lineTop); ctx.lineTo(TX(t), lineBot); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1; };
+  [A, B].forEach((AN, k) => {
+    ctx.globalAlpha = k === 0 ? 1 : 0.4;
+    if (AN.events.footPlant != null) vline(AN.events.footPlant - AN.events.release, EVENT_META.footPlant.color, [5, 4]);
+    vline(AN.events.maxLayback - AN.events.release, EVENT_META.maxLayback.color, [2, 3]);
+    ctx.globalAlpha = 1;
   });
-  ctx.strokeStyle = '#fff'; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(TX(0), ty + 38); ctx.lineTo(TX(0), ty + 126); ctx.stroke(); ctx.setLineDash([]);
+  vline(0, '#fff', [], 2);
   ctx.fillStyle = C.text3; ctx.font = F(500, 11, true);
-  for (let k = 0; k <= 6; k++) { const t = lo + ((hi - lo) * k) / 6; ctx.fillText(`${t >= 0 ? '+' : ''}${Math.round(t)}ms`, TX(t) - 20, ty + 142); }
+  for (let k = 0; k <= 6; k++) { const t = lo + ((hi - lo) * k) / 6; ctx.fillText(`${t >= 0 ? '+' : ''}${Math.round(t)}ms`, TX(t) - 20, ty + th - 10); }
 
   // Phase table
-  const py = ty + 170;
-  panel(ctx, 40, py, 760, H - py - 40, 'Phase durations (ms)');
-  const cols = [60, 300, 420, 540, 660];
+  const py = ty + th + 16;
+  panel(ctx, 40, py, 760, H - py - 40, 'Phase timing vs reference (ms)');
+  const cols = [60, 270, 360, 470, 570, 670];
   ctx.font = F(650, 11); ctx.fillStyle = C.text3;
-  ['PHASE', 'YOU', 'REFERENCE', 'Δ', 'VERDICT'].forEach((h, i) => ctx.fillText(h, cols[i], py + 54));
+  ['PHASE', 'YOU', 'REF', 'Δ DUR', 'Δ START', 'Δ END'].forEach((h, i) => ctx.fillText(h, cols[i], py + 50));
+  const sg = (v: number | null) => (v == null ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : '±'}${Math.abs(Math.round(v))}`);
   cmp.phases.forEach((p, i) => {
-    const yy = py + 82 + i * 30;
+    const yy = py + 74 + i * 24;
     ctx.fillStyle = PHASE_META[p.key].color; ctx.beginPath(); ctx.arc(cols[0] + 5, yy - 4, 5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = C.text; ctx.font = F(600, 14); ctx.fillText(p.label, cols[0] + 18, yy);
-    ctx.font = F(500, 14, true);
-    ctx.fillText(String(Math.round(p.durA)), cols[1], yy); ctx.fillText(String(Math.round(p.durB)), cols[2], yy);
-    ctx.fillStyle = p.verdict === 'similar' ? C.text3 : p.delta > 0 ? C.bad : C.ok;
-    ctx.fillText(`${p.delta > 0 ? '+' : p.delta < 0 ? '−' : '±'}${Math.abs(Math.round(p.delta))}`, cols[3], yy);
-    ctx.font = F(600, 13); ctx.fillText(p.verdict === 'similar' ? 'similar' : p.verdict === 'faster' ? 'shorter' : 'longer', cols[4], yy);
+    ctx.fillStyle = p.verdict === 'missing' ? C.text3 : C.text; ctx.font = F(600, 13); ctx.fillText(p.label + (p.approx ? ' (approx.)' : ''), cols[0] + 16, yy);
+    ctx.font = F(500, 13, true);
+    ctx.fillText(p.durA != null ? String(Math.round(p.durA)) : 'n/d', cols[1], yy); ctx.fillText(p.durB != null ? String(Math.round(p.durB)) : 'n/d', cols[2], yy);
+    ctx.fillStyle = p.verdict === 'similar' || p.delta == null ? C.text3 : p.delta > 0 ? C.bad : C.ok;
+    ctx.fillText(sg(p.delta), cols[3], yy);
+    ctx.fillStyle = C.text2; ctx.fillText(sg(p.startDelta), cols[4], yy); ctx.fillText(sg(p.endDelta), cols[5], yy);
   });
+  {
+    const yy = py + 74 + cmp.phases.length * 24;
+    ctx.fillStyle = MOMENT_META.upper90.color; ctx.font = F(600, 13); ctx.fillText('◆ Upper 90 → release', cols[0], yy);
+    ctx.fillStyle = C.text; ctx.font = F(500, 13, true);
+    ctx.fillText(sg(cmp.upper90.a), cols[1] + 0, yy); ctx.fillText(sg(cmp.upper90.b), cols[2], yy);
+    ctx.fillStyle = C.text2; ctx.fillText(sg(cmp.upper90.delta), cols[4], yy);
+  }
 
   // Metrics + insights
   panel(ctx, 816, py, W - 856, H - py - 40, 'Key metrics & insights');
   let yy = py + 56;
-  for (const m of cmp.metrics.slice(0, 7)) {
+  for (const m of cmp.metrics.slice(0, 8)) {
     ctx.fillStyle = C.text2; ctx.font = F(500, 13); ctx.fillText(m.label, 836, yy);
     ctx.font = F(500, 13, true); ctx.fillStyle = C.text;
     const v = (x: number | null) => (x == null ? '—' : x.toFixed(m.digits));
@@ -163,8 +196,19 @@ export function renderComparisonPNG(opts: {
   }
   yy += 6;
   ctx.font = F(500, 13);
-  for (const s of cmp.insights.slice(0, 4)) {
-    ctx.fillStyle = C.accent; ctx.fillText('›', 836, yy); ctx.fillStyle = C.text; ctx.fillText(s.slice(0, 92), 852, yy); yy += 22;
+  for (const s of cmp.insights.slice(0, 6)) {
+    // Wrap first, then draw only if the whole insight fits inside the panel.
+    const lines: string[] = [];
+    let line = '';
+    for (const w of s.split(' ')) {
+      if (ctx.measureText(line + w).width > W - 900 && line) { lines.push(line.trim()); line = ''; }
+      line += w + ' ';
+    }
+    lines.push(line.trim());
+    if (yy + (lines.length - 1) * 18 > H - 58) break;
+    ctx.fillStyle = C.accent; ctx.fillText('›', 836, yy); ctx.fillStyle = C.text;
+    lines.forEach((l, i) => ctx.fillText(l, 852, yy + i * 18));
+    yy += (lines.length - 1) * 18 + 24;
   }
   return new Promise((res) => c.toBlob((bl) => res(bl!), 'image/png'));
 }

@@ -29,26 +29,47 @@ Session view (Stage + Timeline + tabs)   Compare view (compareAnalyses, release-
 
 Coordinates are aspect-corrected and normalized by the median torso length, so speeds are in torso-lengths per second and do not depend on resolution or distance. Each landmark series is gap-filled and Gaussian-smoothed, with sigma scaled to fps.
 
+### Phase model (v2, `ANALYSIS_VERSION = 2`)
+
+The timeline uses the user's own vocabulary in **three lanes**. Every phase has its own start and end, so phases overlap across lanes (e.g. Backstroke runs during Front Stride; Hip Drive overlaps Shoulder Rotation). Definitions, cues, faults and detection limits live in `src/lib/glossary.ts` (condensed from `docs/terminology-v2.md`) and are shown in the (i) popovers and the Glossary drawer. Coaches use these words differently; the app says so.
+
+| Lane | Item | Kind | Start → end |
+| --- | --- | --- | --- |
+| Footwork | Base | phase | feet go still (end of drop/settle step; clip start if already set → approx.) → Front-Foot Lift |
+| Footwork | Front Stride | phase | Front-Foot Lift → Front-Foot Plant |
+| Body | Shoulder Rotation | phase (approx.) | early coil away from the target (if ≥ 5° is seen) or forward-turn onset → shoulder turn ends |
+| Body | Hip Drive | phase (approx.) | hip-line forward turn onset → offset (15 % of peak angular speed) |
+| Arm | Backstroke | phase | Hands Break → turnaround ("opposite L": forearm flattest with the ball behind the shoulder) |
+| Arm | Upper 90 Position | **moment** (diamond, time only, approx.) | first frame after the backstroke with 2-D elbow ≈ 90° (±22°), elbow near shoulder height, forearm up |
+| Arm | Elbow Path | phase | Max Layback → Release (forward path only) |
+| Arm | Elbow Extension | phase | most-bent 2-D elbow angle after Upper 90 → Release (only if the arm straightens ≥ 20°) |
+| all | Release, Front-Foot Plant, Max Layback | marker lines | — |
+
+Inside a lane, overlapping phases sit on **fixed sub-rows** (`PHASE_META[k].row`, `LANE_ROWS`): Body has Shoulder Rotation / Hip Drive rows; Arm has Backstroke · Upper 90 · Elbow Path on one row and Elbow Extension on another (Elbow Path and Elbow Extension both end at Release, so they always overlap).
+
+A phase that cannot be found is **absent** from `analysis.phases` (and Upper 90 from `analysis.moments`); the UI shows "not detected" and comparisons mark it "missing" instead of inventing a value. Confidence is computed per phase from detection rate, landmark visibility in the phase, and the clarity of the relevant signal; anything below 0.45 — and always Hip Drive, Shoulder Rotation and Upper 90 — is flagged `approx` and drawn faded/hatched.
+
+### Events
+
 | Event | Rule |
 | --- | --- |
 | Throwing hand | The wrist with the higher 97th-percentile speed. Can be overridden in the UI. |
 | **Release** | Peak throwing-wrist speed |
 | Throw direction | Sign of the wrist's horizontal velocity at release |
-| Stride start / **foot plant** | Lead-ankle speed peak within 1.6 s before release. Threshold crossings (max(15 % of peak, 0.35)) before and after that peak give stride start and plant. |
-| Max layback | Wrist furthest behind the throwing shoulder (along the throw direction) between plant and release |
-| Motion start | Walk back from stride start to the last calm stretch (≥150 ms) of whole-body motion energy. If the body is calm right up to the stride, fall back to throwing-hand onset. If that also fails, a note says load and stride overlap. |
+| Front-Foot Lift / **Front-Foot Plant** | Lead-ankle speed peak within 1.6 s before release. Threshold crossings (max(15 % of peak, 0.35)) before and after that peak. No clear peak → both `null`, Base and Front Stride not detected. |
+| Base start | Walk back from the lift while both ankles stay still. |
+| Hands Break | Last frame (within 2.5 s before release) where the wrists are within min(0.35, closest + 0.12) torso lengths, +1. Fallback: throwing-hand speed onset. |
+| Backstroke end | Minimum forearm elevation with the wrist behind the shoulder between Hands Break and the acceleration onset (wrist speed > 40 % of peak); valid if < 40°. Fallback: Upper 90 time, approx. |
+| Max Layback | Wrist furthest behind the throwing shoulder (along the throw direction) between max(Upper 90, plant) and release |
+| Max elbow flex | Minimum 2-D elbow angle from Upper 90 (or backstroke end) to release |
+| Motion start | Last calm stretch of whole-body motion energy before the stride (as v1) |
 | Follow-through end | Wrist speed falls below 20 % of peak |
 
-The phases are set = 0 → motion start, load → stride start, stride → plant, rotation → max layback, acceleration → release, release (one frame), and follow-through.
+Hip–shoulder separation, Hip Drive, Shoulder Rotation and the kinematic sequence use MediaPipe's relative z (x–z line angles), so they are labelled approximate.
 
-Each phase gets a confidence based on:
+### Migration
 
-* the pose detection rate,
-* landmark visibility inside the phase,
-* stride clarity, and
-* how strongly the release peak stands out.
-
-Hip–shoulder separation and the kinematic sequence use MediaPipe's relative z (x–z line angles), so they are labelled approximate.
+`src/analysis/migrate.ts` upgrades stored v1 sessions (old keys set/load/stride/rotation/acceleration/release/follow) the first time the library loads (`store.refresh`). Phases are **re-derived from the stored landmarks** with the stored handedness; ball keyframes, the auto track and ball colour are kept. Demo records are regenerated. A v1 analysis without landmarks is dropped so the UI offers "Analyze now". The upgraded record is written back to IndexedDB, so it runs once.
 
 ## Ball path
 
@@ -71,7 +92,11 @@ Hip–shoulder separation and the kinematic sequence use MediaPipe's relative z 
 ## Comparison
 
 * Both throws are aligned on **release** (τ = 0).
-* Phase deltas are A − B. A delta counts as "similar" when it is within max(1 frame, 8 %).
+* Phase deltas are A − B, per phase: duration, start and end (start/end relative to each throw's release). A duration delta counts as "similar" when it is within max(1 frame, 8 %). A phase missing in either throw is "missing" and not compared.
+* Overlap deltas: ms that pairs run together (Backstroke∩Front Stride, Hip Drive∩Front Stride, Hip Drive∩Shoulder Rotation, Elbow Path∩Elbow Extension).
+* Upper 90 delta: Upper 90 time relative to release, athlete − reference.
+* Insights are short QB-language sentences built only from values detected in both throws (`qbInsights`).
+* The compare timeline draws the athlete solid and the reference as a dashed ghost in the same lanes; Release is the shared sync line.
 * Ball paths are converted to a body-centric frame: origin at the release point, +x toward the target (mirrored for opposite directions), +y up, and units of torso length.
 * Path deviation is reported two ways:
   * time-aligned RMS over τ ∈ [−700, +200] ms, plus the largest gap and when it happens;
@@ -85,7 +110,7 @@ Hip–shoulder separation and the kinematic sequence use MediaPipe's relative z 
 * Exports:
   * session JSON;
   * comparison JSON;
-  * a 1600×1060 PNG report drawn on a canvas (frames, ball path, dual timeline, tables, insights, demo watermark when relevant).
+  * a 1600×1320 PNG report drawn on a canvas (frames, ball path, 3-lane timeline with the reference as an outline, phase start/duration/end deltas, Upper 90 delta, metrics, insights, demo watermark when relevant). JSON exports are `version: 2` and include `moments`, overlap and Upper 90 deltas.
 
 ## What was verified
 
@@ -113,6 +138,10 @@ Hip–shoulder separation and the kinematic sequence use MediaPipe's relative z 
     * The low-res, back/three-quarter view gave the throwing wrist low visibility (~0.4). The fastest 2-D wrist motion was the arm raise, not the forward throw, which mostly moves toward the camera.
     * Stride was flagged "not clear".
   * This is exactly the failure mode the filming tips warn about.
+* **v2 phase model on the same real landmark dumps** (re-run with `scripts/analyzeFrames.ts`, no new footage):
+  * *MLB pitch:* Base (only 33 ms — the leg lift starts almost at clip start), Front Stride, Backstroke (approx.), Shoulder Rotation and Hip Drive (both approx.; Hip Drive runs past release, which is implausible) and Elbow Path were found; **Upper 90 and Elbow Extension were "not detected"** (low wrist/elbow visibility, ~0.2–0.6, and a noisy 2-D elbow angle). These are pitching clips, not QB throws.
+  * *Backyard slow-mo:* only the arm lane's Elbow Path was found (from the wrong release); everything else "not detected". The app shows that instead of guessing.
+  * No real QB footage has been analysed with v2.
 
 ## Known limitations (be candid with users)
 
@@ -120,9 +149,17 @@ Hip–shoulder separation and the kinematic sequence use MediaPipe's relative z 
 * **Frame rate bounds precision.** At 30 fps every event is ±33 ms, and the release phase is one frame. Use 60 fps or more, or slo-mo with the actual capture rate selected.
 * **Ball flight tracking is heuristic.** Small, fast or motion-blurred balls, busy backgrounds, other moving people and camera shake all break it, and it can lock onto the hand or arm. The in-hand path is a pose-based estimate, not a detected ball. Use tap-to-correct for anything you rely on.
 * **Separation and rotation peaks** use MediaPipe's relative depth and are approximate.
+* **Hip Drive and Shoulder Rotation** are turns mostly *toward/away from* a side-on camera, so the app estimates them from MediaPipe's relative z. Their start/end can be off by several frames; they are always shown as *approx.* The early coil only counts if ≥ 5° is seen.
+* **Upper 90 Position** is an interpretation of the user's own term (no QB source uses it). It is measured with a **2-D** elbow angle, which camera angle and foreshortening distort; it is always *approx.* and often "not detected" on real clips.
+* **Elbow Extension** needs the 2-D elbow to visibly open ≥ 20° before release; a forearm pointing at the camera hides that.
+* **Sub-rows inside a lane.** Phases within the Body and Arm lanes overlap in time (Elbow Path and Elbow Extension both end at release), so those lanes use two fixed sub-rows rather than one strip.
 * **Comparisons across different camera setups** (distance, angle, lens) are only roughly normalized, by torso length and mirroring. Path deviation is most meaningful when both clips are filmed the same way.
 * **Single person only.** If several people are in frame, MediaPipe may pick the wrong one.
 * **Speed and limits.** Analysis seeks frame by frame, roughly 0.3–0.5 s per frame on CPU and faster with WebGPU/WebGL. Clips are limited to 20 s.
 * **Browser behaviour.** In Safari/iOS, MediaRecorder output and `requestVideoFrameCallback` behave differently. Safari was not tested. Fps falls back to the value you select.
 * **Telemetry string.** The MediaPipe JS bundle contains a Google logging endpoint string. In the offline test it made no network requests.
 * **Demo data is synthetic** and labelled everywhere it appears: badges, a ribbon on the stage, the PNG watermark and the JSON flag.
+
+## Motion-only mode (v3)
+
+`Settings.showVideo` (persisted in `localStorage`, default `true`) is toggled by the **Video** button in `OverlayToggles` (same row/style as Skeleton / Ball / Angles) or the **V** key, in both Session and Compare. `Stage` receives `motionOnly`; it keeps the `<video>` mounted, playing and seeking (only `opacity: 0`), so the clock/overlay sync logic is unchanged. The `bg` canvas then draws `drawMotionBackground` — a dark grid aligned to the same `containRect` used for overlays, plus a ground line from `estimateGroundY` — and skeleton / ball / angle strokes are scaled up (angles also get vertex arcs). In compare overlay mode the reference ghost is drawn dashed orange vs. the athlete's solid white/cyan skeleton. Ball edit mode forces the video visible.

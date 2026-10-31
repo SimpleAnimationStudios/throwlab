@@ -2,9 +2,15 @@
 
 ThrowLab is a browser app for quarterbacks. You film a throw, and it:
 
-* **times every phase of the motion** (set → load → stride → rotation → arm acceleration → release → follow-through). The phases show up as a colour-coded timeline you can scrub, with start, duration and end in ms.
+* **times every phase of the motion in three overlapping lanes**, using your own coaching vocabulary:
+  * **Footwork:** Base, Front Stride
+  * **Body:** Shoulder Rotation (includes the early coil), Hip Drive
+  * **Arm:** Backstroke, **Upper 90 Position** (a moment, drawn as a diamond), Elbow Path, Elbow Extension
+  * Marker lines through all lanes: **Release** (the compare sync point), Front-Foot Plant, Max Layback.
+
+  Each phase has its own start, duration, end (ms) and confidence. Low-confidence phases are faded and marked *approx.*; anything that can't be found shows as *not detected*. Every phase and event has an (i) definition (purpose, cues, common faults, detection limits) and there is a Glossary drawer (G). These are your own terms — coaches use them differently, and the app says so.
 * **traces the ball path**, as a trail on the video and as a 2-D plot relative to the body. The in-hand path comes from the pose. The flight comes from motion tracking, and you can fix it by tapping the ball.
-* **compares you against reference QBs** that you upload. Both clips are synced on release and shown side by side or as a ghost overlay. You get per-phase ms deltas, a ball-path overlay with deviation metrics and release-angle/height differences, and short text insights.
+* **compares you against reference QBs** that you upload. Both clips are synced on release and shown side by side or as a ghost overlay. You get per-phase start/duration/end deltas, overlap deltas, the Upper 90 timing difference relative to release, a 3-lane timeline with the reference as a ghost, a ball-path overlay with deviation metrics and release-angle/height differences, and short text insights.
 
 Everything runs on-device. Videos stay in the browser (IndexedDB) and are never uploaded. The MediaPipe WASM runtime and both pose models ship in `public/`, so the built app works offline.
 
@@ -26,6 +32,7 @@ Optional browser checks (Playwright, run against a served `dist/`):
 npx playwright install chromium        # or set CHROME=/path/to/chrome
 npm run screens                        # demo walkthrough → screenshots/*.png
 npm run e2e                            # fake-camera record, real-video upload, ball edit, compare
+node scripts/screens-v3.mjs            # motion-only checks + screenshots (uploads two clips from /workspace/testvideos; override with SESSION_VIDEO / REF_VIDEO)
 node scripts/realvideo.mjs <video> [session|reference] "<name>" <shotPrefix>   # analyze any clip, dump summary
 ```
 
@@ -34,12 +41,14 @@ node scripts/realvideo.mjs <video> [session|reference] "<name>" <shotPrefix>   #
 1. **Library → Try demo data** loads two *synthetic* stick-figure throws, clearly labelled DEMO, so you can explore every screen without filming.
 2. **Capture**: record with the camera (framing guide, 0/3/5 s countdown, 15 s cap) or upload a clip. Mark it as *My throw* or *Reference QB*. If needed, pick the model (Full/Lite), analysis fps and throwing hand.
 3. **Session review**:
-   * The video has skeleton, ball-trail, joint-angle and phase overlays.
+   * The video has skeleton, ball-trail, joint-angle and phase overlays, each toggled with its own button (Skeleton / Ball / Angles).
+   * **Motion only:** turn the **Video** button off (or press **V**) to hide the video image and watch just the skeleton, ball and angles play on a clean dark grid. The video keeps playing and seeking underneath, so everything stays in sync and aligned to the original frame; strokes are drawn thicker and angle arcs are added for readability. Turn Video back on to see the footage again. The choice is remembered (localStorage). While *Edit ball* is on, the video is always shown so you can tap the ball.
    * Transport supports 0.1×–2× speed, frame stepping and loop.
    * The Phases / Ball path / Metrics tabs give the numbers. *Edit ball* lets you tap the ball on frames and re-track from that tap.
 4. **Compare**:
    * Pick an athlete clip and a reference, or swap them. Star a reference to make it the default.
    * Choose side-by-side or overlay, then scrub the shared release-aligned clock (τ = ms from release).
+   * The same Skeleton / Ball / Angles / **Video** buttons (and S / B / A / V keys) work here; Video off puts both panels in motion only. In overlay + motion only, your skeleton is solid white with a cyan throwing arm and cyan ball, and the reference is a dashed orange ghost with an orange ball path.
    * Export JSON or a PNG report.
 
 ### Keyboard
@@ -51,8 +60,10 @@ node scripts/realvideo.mjs <video> [session|reference] "<name>" <shotPrefix>   #
 | Home / End | start / end |
 | [ ] | slower / faster |
 | R | jump to release |
-| 1–7 | jump to phase |
+| 1–7 | jump to phase start (Base … Elbow Extension) |
+| G | glossary |
 | S / B / A | toggle skeleton / ball / angles |
+| V | toggle video (off = motion only: overlays without the video image) |
 | E | ball edit mode (real clips) |
 | O | compare: toggle overlay |
 | ? | help |
@@ -67,9 +78,10 @@ node scripts/realvideo.mjs <video> [session|reference] "<name>" <shotPrefix>   #
 ## Project layout
 
 ```
-src/analysis/   pure, unit-tested analysis (no DOM): signal, phases, ballTrack, metrics, compare, analyze, demo
+src/analysis/   pure, unit-tested analysis (no DOM): signal, phases, ballTrack, metrics, compare, analyze, demo, migrate
 src/lib/        browser glue: pose (MediaPipe), video, ballRunner, db (IndexedDB), draw, exporters, clock, align
-src/components/ Stage (video + canvas overlays), Timeline, Transport, PathPlot, PhaseTable, HelpPanel, ui
+src/components/ Stage (video + canvas overlays), Timeline (3-lane), Glossary (info popover + drawer), Transport, PathPlot, PhaseTable, HelpPanel, ui
+src/lib/glossary.ts  definitions / cues / faults / detection limits for every phase and event
 src/views/      Library, Capture, Processing, Session, Compare
 tests/          vitest suites on synthetic landmark data
 public/         mediapipe/wasm/*, models/pose_landmarker_{lite,full}.task, favicon

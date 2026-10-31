@@ -1,17 +1,20 @@
 /**
- * Throwing-phase detection from 2-D (+ approximate depth) pose landmarks.
+ * Throwing-phase detection from 2-D (+ approximate depth) pose landmarks — 3-lane overlapping model (v2).
  *
- * The approach is heuristic and event based:
- *   release      = frame of peak throwing-hand speed
- *   foot plant   = front ankle comes to rest after its stride peak (before release)
- *   stride start = front ankle starts moving before that stride peak
- *   max layback  = throwing wrist furthest "behind" the shoulder (opposite the target) between plant and release
- *   motion start = last calm frame (low whole-body motion) before the stride
- *   follow end   = hand speed decays below 20% of its peak after release
- * Phases are the intervals between consecutive events.
+ * Phases use the user's own vocabulary and live in three lanes that may overlap in time:
+ *   Footwork: Base (feet set → front foot lifts), Front Stride (lift → front-foot plant)
+ *   Body:     Shoulder Rotation (early coil away from target → forward turn → shoulders square),
+ *             Hip Drive (hip-line rotation onset → decay, around plant)
+ *   Arm:      Backstroke (hands break → turnaround), Upper 90 Position (a single moment),
+ *             Elbow Path (max layback → release), Elbow Extension (max elbow bend → release)
+ * Events: release = peak throwing-hand speed; front-foot plant/lift = lead-ankle speed crossings;
+ * max layback = throwing wrist furthest behind the shoulder after Upper 90 (or plant).
+ *
+ * Nothing is invented: a phase whose signal is missing is left out of `phases` (the UI says "not detected").
+ * Every threshold here is a design choice tuned on synthetic data, not taken from a published source.
  */
 import {
-  ANALYSIS_VERSION, Analysis, Handedness, LM, PHASE_META, PHASE_ORDER, Phase, PhaseKey, PoseFrame, ThrowEvents,
+  Analysis, Handedness, LM, Moment, MOMENT_META, PHASE_META, Phase, PhaseKey, PoseFrame, ThrowEvents,
 } from './types';
 import { argMax, argMin, clamp, derivative, fillGaps, gaussianSmooth, mean, median, percentile, unwrapDeg } from './signal';
 
@@ -59,6 +62,7 @@ export interface PhaseDetection {
   throwDir: 1 | -1;
   events: ThrowEvents;
   phases: Phase[];
+  moments: Moment[];
   peakWristSpeed: number;
   maxSeparationDeg: number | null;
   kinematic: Analysis['kinematic'];
@@ -69,6 +73,60 @@ export interface PhaseDetection {
   wristSpeed: number[];
 }
 
+/** Interior 2-D angle at b (degrees) for points a-b-c. */
+export function jointAngle(ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
+  const v1x = ax - bx, v1y = ay - by, v2x = cx - bx, v2y = cy - by;
+  const d = Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y);
+  if (!d) return NaN;
+  return (Math.acos(clamp((v1x * v2x + v1y * v2y) / d, -1, 1)) * 180) / Math.PI;
+}
+
+export interface Upper90Input {
+  /** 2-D elbow angle per frame (deg). */
+  elbowAngle: number[];
+  /** Elbow height above the throwing shoulder, torso lengths (+ = above). */
+  elbowHeight: number[];
+  /** Forearm elevation above horizontal, deg (+ = wrist above elbow). */
+  forearmElev: number[];
+  /** Wrist position relative to throwing shoulder along the throw direction, torso lengths (− = behind). */
+  wristFwd: number[];
+}
+
+/**
+ * Upper 90 Position: the single frame in [from, to] that best matches "elbow ≈ 90°, elbow ≈ shoulder height,
+ * forearm up, ball behind the head". Returns null when no frame passes the gates (never guesses).
+ */
+export function findUpper90(x: Upper90Input, from: number, to: number): { i: number; cost: number } | null {
+  let best = -1, bestCost = Infinity;
+  const costs: [number, number][] = [];
+  for (let i = Math.max(0, from); i <= Math.min(x.elbowAngle.length - 1, to); i++) {
+    const ang = x.elbowAngle[i], eh = x.elbowHeight[i], fe = x.forearmElev[i], wf = x.wristFwd[i];
+    if (![ang, eh, fe, wf].every(Number.isFinite)) continue;
+    if (Math.abs(ang - 90) > 22 || Math.abs(eh) > 0.3 || fe < 50 || wf > 0.1) continue;
+    const cost = Math.abs(ang - 90) / 15 + Math.abs(eh) / 0.2 + Math.max(0, 90 - fe) / 30;
+    costs.push([i, cost]);
+    if (cost < bestCost) { bestCost = cost; best = i; }
+  }
+  if (best < 0) return null;
+  // The moment the arm *reaches* the position: earliest frame whose match is close to the best one.
+  const first = costs.find(([, c]) => c <= bestCost + 0.35)!;
+  return { i: first[0], cost: first[1] };
+}
+
+/**
+ * Onset/offset of a rotation burst in a signed angular-velocity series (positive = toward the target).
+ * Peak in [from, to]; onset/offset are where velocity falls below `frac` of the peak.
+ */
+export function rotationWindow(vel: number[], from: number, to: number, frac = 0.15): { start: number; peak: number; end: number; peakVel: number } | null {
+  const p = argMax(vel, from, to);
+  if (p < 0 || !(vel[p] > 0)) return null;
+  const thr = vel[p] * frac;
+  let s = p, e = p;
+  while (s > 0 && vel[s - 1] > thr) s--;
+  while (e < vel.length - 1 && vel[e + 1] > thr) e++;
+  return { start: s, peak: p, end: e, peakVel: vel[p] };
+}
+
 export function detectPhases(frames: PoseFrame[], meta: VideoMeta, forcedHand?: Handedness): PhaseDetection {
   const n = frames.length;
   if (n < 8) throw new Error('Not enough frames to analyze (need at least 8).');
@@ -77,6 +135,7 @@ export function detectPhases(frames: PoseFrame[], meta: VideoMeta, forcedHand?: 
   const ts = frames.map((f) => f.t);
   const dtMs = median(ts.slice(1).map((t, i) => t - ts[i])) || 1000 / meta.fps;
   const fps = 1000 / dtMs;
+  const F = (sec: number) => Math.max(1, Math.round(sec * fps));
   const detected = frames.filter((f) => f.lm).length;
   const detectionRate = detected / n;
   if (detectionRate < 0.5) notes.push(`Pose was found in only ${(detectionRate * 100).toFixed(0)}% of frames — results are unreliable.`);
@@ -87,7 +146,7 @@ export function detectPhases(frames: PoseFrame[], meta: VideoMeta, forcedHand?: 
   const S = (i: number) => landmarkSeries(frames, i, aspect, sigma);
   const ls = S(LM.lShoulder), rs = S(LM.rShoulder), lh = S(LM.lHip), rh = S(LM.rHip);
   const lw = S(LM.lWrist), rw = S(LM.rWrist), la = S(LM.lAnkle), ra = S(LM.rAnkle);
-  const nose = S(LM.nose);
+  const le = S(LM.lElbow), re = S(LM.rElbow);
 
   const torsoSamples: number[] = [];
   for (let i = 0; i < n; i++) {
@@ -102,10 +161,13 @@ export function detectPhases(frames: PoseFrame[], meta: VideoMeta, forcedHand?: 
   let handedness: Handedness;
   if (forcedHand) handedness = forcedHand;
   else handedness = percentile(rwSpeed, 97) >= percentile(lwSpeed, 97) ? 'right' : 'left';
-  const W = handedness === 'right' ? rw : lw;
-  const SH = handedness === 'right' ? rs : ls;
-  const FA = handedness === 'right' ? la : ra; // front (lead) ankle
-  const wristSpeed = handedness === 'right' ? rwSpeed : lwSpeed;
+  const right = handedness === 'right';
+  const W = right ? rw : lw;
+  const EL = right ? re : le;
+  const SH = right ? rs : ls;
+  const FA = right ? la : ra; // front (lead) ankle
+  const BA = right ? ra : la; // back ankle
+  const wristSpeed = right ? rwSpeed : lwSpeed;
 
   // --- Release: peak throwing-hand speed.
   let R = argMax(wristSpeed);
@@ -118,10 +180,10 @@ export function detectPhases(frames: PoseFrame[], meta: VideoMeta, forcedHand?: 
   const dirVal = mean(wvx.slice(Math.max(0, R - 2), R + 1));
   const throwDir: 1 | -1 = dirVal >= 0 ? 1 : -1;
 
-  // --- Front foot: stride peak, stride start, plant.
+  // --- Front foot: stride peak, front-foot lift, plant.
   const faSpeed = speedOf(FA, ts, torsoLen);
-  const lookback = Math.round(1.6 * fps);
-  const P = argMax(faSpeed, Math.max(0, R - lookback), Math.max(0, R - 1));
+  const baSpeed = speedOf(BA, ts, torsoLen);
+  const P = argMax(faSpeed, Math.max(0, R - F(1.6)), Math.max(0, R - 1));
   const stridePeak = P >= 0 ? faSpeed[P] : 0;
   const footThresh = Math.max(0.15 * stridePeak, 0.35);
   let FP = -1, SS = -1;
@@ -132,123 +194,255 @@ export function detectPhases(frames: PoseFrame[], meta: VideoMeta, forcedHand?: 
   }
   if (FP < 0 || SS < 0) {
     strideClear = false;
-    notes.push('No clear stride detected — stride and plant timings are estimated from typical ratios.');
-    FP = Math.max(0, R - Math.round(0.14 * fps));
-    SS = Math.max(0, R - Math.round(0.5 * fps));
+    notes.push('No clear front stride detected — Base and Front Stride are shown as not detected.');
+  }
+  // Internal search anchors only (never reported as detected values).
+  const FPi = FP >= 0 ? FP : Math.max(0, R - F(0.14));
+  const SSi = SS >= 0 ? SS : Math.max(0, R - F(0.5));
+
+  // --- Arm geometry series (aspect-corrected, y down).
+  const elbowAngle = W.x.map((_, i) => jointAngle(SH.x[i], SH.y[i], EL.x[i], EL.y[i], W.x[i], W.y[i]));
+  const elbowHeight = EL.y.map((ey, i) => (SH.y[i] - ey) / torsoLen);
+  const forearmElev = W.x.map((wx, i) => (Math.atan2(EL.y[i] - W.y[i], Math.abs(wx - EL.x[i])) * 180) / Math.PI);
+  const wristFwd = W.x.map((wx, i) => ((wx - SH.x[i]) * throwDir) / torsoLen);
+
+  // --- Hands break: the two wrists separate (both hands on the ball → apart), last time before release.
+  const wristDist = lw.x.map((x, i) => Math.hypot(x - rw.x[i], lw.y[i] - rw.y[i]) / torsoLen);
+  let HB: number | null = null;
+  let hbConf = 0;
+  {
+    const lim = Math.max(0, R - F(2.5));
+    // "Together" = within 0.12 torso of the closest the hands get (both on the ball), and never more than 0.35 torso.
+    let minD = Infinity;
+    for (let i = lim; i < R; i++) if (Number.isFinite(wristDist[i])) minD = Math.min(minD, wristDist[i]);
+    const closeThr = Math.min(0.35, minD + 0.12);
+    let lastClose = -1;
+    for (let i = Math.max(lim, 0); i < R - F(0.08); i++) if (wristDist[i] < closeThr) lastClose = i;
+    if (lastClose >= 0) { HB = Math.min(lastClose + 1, R - 1); hbConf = 0.75; }
+    else {
+      // Fallback: throwing-hand speed onset before the stride (ball moves before the hands are seen together).
+      const handThr = Math.max(0.12 * peakWristSpeed, 0.4);
+      const minCalm = Math.max(2, F(0.15));
+      let h = -1, calm = 0;
+      for (let i = Math.min(SSi, R - 1); i >= lim; i--) {
+        if (wristSpeed[i] > handThr) { h = i; calm = 0; }
+        else if (h >= 0 && ++calm >= minCalm) break;
+      }
+      if (h >= 0) { HB = h; hbConf = 0.45; notes.push('Hands were not seen together on the ball — hands break estimated from throwing-hand motion.'); }
+    }
   }
 
-  // --- Max layback: wrist furthest back relative to shoulder, between plant and release.
-  const relBack = W.x.map((wx, i) => (wx - SH.x[i]) * throwDir);
-  let MER = FP < R ? argMin(relBack, FP, R - 1) : R - 1;
-  if (MER < 0) MER = Math.max(0, R - 1);
-  // If the minimum sits right at plant, search slightly before plant as well (arm can lag the foot).
-  if (R - MER < 1) MER = Math.max(FP, R - 1);
+  // --- Acceleration onset (wrist speed climbs toward release) bounds the "loaded" search.
+  let ACC = R;
+  while (ACC > 0 && wristSpeed[ACC - 1] > 0.4 * peakWristSpeed) ACC--;
 
-  // --- Motion start: last calm frame before the stride.
+  // --- Backstroke end (turnaround): forearm flattest (pointing back) while the wrist is behind the shoulder.
+  let BE: number | null = null;
+  if (HB != null) {
+    let best = -1, bv = Infinity;
+    for (let i = HB + 1; i <= ACC; i++) {
+      if (wristFwd[i] < 0 && forearmElev[i] < bv) { bv = forearmElev[i]; best = i; }
+    }
+    if (best > HB && bv < 40) BE = best;
+  }
+
+  // --- Upper 90 Position (moment).
+  const u90From = BE ?? HB ?? Math.max(0, SSi);
+  const u90 = findUpper90({ elbowAngle, elbowHeight, forearmElev, wristFwd }, u90From, ACC);
+  const U90 = u90 ? u90.i : null;
+
+  // --- Max layback: wrist furthest back relative to shoulder, after Upper 90 (or plant) and before release.
+  const merFrom = U90 != null ? Math.max(U90, Math.min(FPi, R - 1)) : FPi;
+  let MER = merFrom < R ? argMin(wristFwd, merFrom, R - 1) : R - 1;
+  if (MER < 0) MER = Math.max(0, R - 1);
+  if (R - MER < 1) MER = Math.max(0, R - 1);
+  if (U90 != null && U90 > MER) MER = U90;
+
+  // --- Max elbow bend (start of Elbow Extension).
+  const flexFrom = U90 ?? BE ?? FPi;
+  let FLEX: number | null = flexFrom < R ? argMin(elbowAngle, flexFrom, R - 1) : null;
+  if (FLEX != null && (FLEX < 0 || !(elbowAngle[R] - elbowAngle[FLEX] >= 20))) {
+    FLEX = null;
+    notes.push('Elbow did not visibly straighten before release in 2-D — Elbow Extension not detected.');
+  }
+
+  // --- Motion start (internal: ball-path window and library summary).
   const energyIdx = [LM.lWrist, LM.rWrist, LM.lElbow, LM.rElbow, LM.lAnkle, LM.rAnkle, LM.lHip, LM.rHip];
   const energyParts = energyIdx.map((i) => speedOf(S(i), ts, torsoLen));
   const energy = gaussianSmooth(energyParts[0].map((_, k) => mean(energyParts.map((p) => p[k]))), sigma * 2);
   let M0 = 0;
-  if (SS > 0) {
-    const pre = energy.slice(0, SS + 1);
+  if (SSi > 0) {
+    const pre = energy.slice(0, SSi + 1);
     const rest = percentile(pre, 10);
     const thr = rest + Math.max(0.25, 0.2 * (percentile(energy, 95) - rest));
-    // Walk back from stride start; brief pauses (< 150 ms, e.g. the top of a drop) still count as motion.
-    const minCalm = Math.max(2, Math.round(0.15 * fps));
-    M0 = 0;
+    const minCalm = Math.max(2, F(0.15));
     let run = 0;
-    for (let i = SS; i >= 0; i--) {
+    for (let i = SSi; i >= 0; i--) {
       if (energy[i] <= thr) {
         run++;
         if (run >= minCalm || i === 0) { M0 = i + run - 1; break; }
       } else run = 0;
     }
     if (M0 === 0 && energy[0] > thr) notes.push('Clip starts mid-motion — no settled stance was captured.');
-    // If the body was calm right up to the stride, look for the throwing hand breaking earlier (ball take-away).
-    if (SS - M0 < Math.max(2, Math.round(0.1 * fps))) {
-      const handThr = Math.max(0.12 * peakWristSpeed, 0.4);
-      const lim = Math.max(0, SS - Math.round(1.2 * fps));
-      let h = -1, calm = 0;
-      for (let i = SS; i >= lim; i--) {
-        if (wristSpeed[i] > handThr) { h = i; calm = 0; }
-        else if (h >= 0 && ++calm >= minCalm) break;
-      }
-      if (h >= 0 && h < SS) M0 = Math.max(0, h - 1);
-      else notes.push('No distinct load before the stride — load and stride overlap in this throw.');
-    }
+  }
+  if (HB != null && HB < M0) M0 = Math.max(0, HB - 1);
+
+  // --- Base start: walk back from front-foot lift while both feet are still.
+  let BS: number | null = null;
+  let baseClipped = false;
+  if (strideClear) {
+    let i = SS;
+    const still = Math.max(footThresh, 0.35);
+    while (i > 0 && Math.max(faSpeed[i - 1], baSpeed[i - 1]) < still) i--;
+    BS = i;
+    baseClipped = i === 0;
+    if (SS - BS < 1) BS = null;
   }
 
   // --- Follow-through end.
   let FE = n - 1;
-  const minFollow = Math.round(0.1 * fps);
-  for (let i = R + minFollow; i < n; i++) if (wristSpeed[i] < 0.2 * peakWristSpeed) { FE = i; break; }
-
-  // Enforce ordering.
-  M0 = clamp(M0, 0, n - 1);
-  SS = clamp(SS, M0, n - 1);
-  FP = clamp(FP, SS, n - 1);
-  MER = clamp(MER, FP, Math.max(FP, R - 1));
-  R = clamp(R, MER, n - 1);
+  for (let i = R + F(0.1); i < n; i++) if (wristSpeed[i] < 0.2 * peakWristSpeed) { FE = i; break; }
   FE = clamp(FE, R, n - 1);
 
   const t = (i: number) => ts[i];
-  const relEnd = Math.min(ts[n - 1] + dtMs, t(R) + dtMs);
-  const events: ThrowEvents = {
-    motionStart: t(M0), strideStart: t(SS), footPlant: t(FP), maxLayback: t(MER), release: t(R), followEnd: Math.max(t(FE), relEnd),
-  };
+  const tn = (i: number | null) => (i == null ? null : ts[i]);
 
-  // --- Hip–shoulder separation and kinematic sequence from 2.5-D line angles (x–z plane).
+  // --- Hip Drive / Shoulder Rotation from 2.5-D line angles (x–z plane).
   const angle = (a: Series, b: Series) => unwrapDeg(a.x.map((_, i) => (Math.atan2(b.z[i] - a.z[i], b.x[i] - a.x[i]) * 180) / Math.PI));
   const hipAng = angle(lh, rh), shAng = angle(ls, rs);
   let maxSeparationDeg: number | null = null;
   let hipPeak: number | null = null, shoulderPeak: number | null = null;
+  let hipWin: ReturnType<typeof rotationWindow> = null, shWin: ReturnType<typeof rotationWindow> = null;
+  let coilStart: number | null = null;
   const zUsable = frames.some((f) => f.lm && f.lm[LM.lShoulder] && Math.abs(f.lm[LM.lShoulder].z) > 1e-4);
   if (zUsable) {
     let best = 0;
-    for (let i = SS; i <= R; i++) best = Math.max(best, Math.abs(shAng[i] - hipAng[i]));
+    for (let i = SSi; i <= R; i++) best = Math.max(best, Math.abs(shAng[i] - hipAng[i]));
     maxSeparationDeg = Math.min(best, 90);
-    const hv = derivative(gaussianSmooth(hipAng, sigma * 1.5), ts).map(Math.abs);
-    const sv = derivative(gaussianSmooth(shAng, sigma * 1.5), ts).map(Math.abs);
-    const from = Math.max(0, SS), to = R;
-    if (to > from) { hipPeak = t(argMax(hv, from, to)); shoulderPeak = t(argMax(sv, from, to)); }
+    const hipS = gaussianSmooth(hipAng, sigma * 1.5), shS = gaussianSmooth(shAng, sigma * 1.5);
+    const end = Math.min(n - 1, R + F(0.1));
+    const hipSign = Math.sign(hipS[end] - hipS[SSi]) || 1;
+    const shSign = Math.sign(shS[end] - shS[FPi]) || 1;
+    const hv = derivative(hipS, ts).map((v) => v * hipSign);
+    const sv = derivative(shS, ts).map((v) => v * shSign);
+    const hipTotal = Math.abs(hipS[end] - hipS[SSi]);
+    const shTotal = Math.abs(shS[end] - shS[FPi]);
+    if (hipTotal >= 15) hipWin = rotationWindow(hv, Math.max(0, SSi - F(0.1)), R);
+    if (shTotal >= 15) shWin = rotationWindow(sv, Math.max(0, FPi - F(0.2)), end);
+    if (hipWin) hipPeak = t(hipWin.peak);
+    if (shWin) {
+      shoulderPeak = t(shWin.peak);
+      // Early coil: shoulders turn away from the target after the hands break, before the forward turn.
+      const cFrom = Math.max(0, (HB ?? SSi) - F(0.15));
+      const cTo = shWin.start;
+      if (cTo > cFrom) {
+        const mi = argMin(sv, cFrom, cTo);
+        const coilAmt = shSign * (shS[cFrom] - shS[cTo]);
+        if (mi >= 0 && sv[mi] < -Math.max(8, 0.03 * shWin.peakVel) && coilAmt >= 5) {
+          let s = mi;
+          const thr = sv[mi] * 0.15;
+          while (s > cFrom && sv[s - 1] < thr) s--;
+          coilStart = s;
+        }
+      }
+    }
+  } else {
+    notes.push('No depth estimate in the landmarks — Hip Drive and Shoulder Rotation cannot be measured.');
   }
+
+  const events: ThrowEvents = {
+    motionStart: t(M0),
+    baseStart: tn(BS),
+    handsBreak: tn(HB),
+    strideStart: strideClear ? t(SS) : null,
+    footPlant: strideClear ? t(FP) : null,
+    backstrokeEnd: tn(BE ?? (HB != null && U90 != null && U90 > HB ? U90 : null)),
+    maxLayback: t(MER),
+    maxElbowFlex: tn(FLEX),
+    release: t(R),
+    followEnd: Math.max(t(FE), Math.min(ts[n - 1] + dtMs, t(R) + dtMs)),
+  };
 
   // --- Confidence model.
   const vis = (s: Series, a: number, b: number) => mean(s.v.slice(a, b + 1)) || 0;
-  const visAll = (a: number, b: number) => mean([vis(W, a, b), vis(SH, a, b), vis(FA, a, b), vis(nose, a, b)]);
   const relClarity = clamp((prominence - 1.5) / 4, 0.2, 1);
-  const strideConf = strideClear ? clamp(stridePeak / 2.5, 0.35, 1) : 0.25;
-  const base = clamp(detectionRate * 1.1, 0, 1);
-
-  const bounds: Record<PhaseKey, [number, number, number]> = {
-    set: [t(0), t(M0), M0 > 0 ? 0.8 : 0.3],
-    load: [t(M0), t(SS), SS - M0 >= 2 ? 0.7 : 0.25],
-    stride: [t(SS), t(FP), strideConf],
-    rotation: [t(FP), t(MER), strideConf * 0.9],
-    acceleration: [t(MER), t(R), relClarity * 0.9],
-    release: [t(R), relEnd, relClarity],
-    follow: [relEnd, Math.max(relEnd, t(FE)), 0.8],
+  const strideConf = strideClear ? clamp(stridePeak / 2.5, 0.35, 1) : 0;
+  const quality = clamp(detectionRate * 1.1, 0, 1);
+  const idxOf = (ms: number) => Math.max(0, frames.findIndex((f) => f.t >= ms));
+  const conf = (c: number, s: number, e: number, parts: Series[]) => {
+    const i0 = idxOf(s), i1 = Math.max(i0, idxOf(e));
+    const v = mean(parts.map((p) => vis(p, i0, i1)));
+    return Number(clamp(c * quality * (0.5 + 0.5 * v), 0, 1).toFixed(2));
   };
-  const phases: Phase[] = PHASE_ORDER.map((key) => {
-    const [s, e, c] = bounds[key];
-    const i0 = frames.findIndex((f) => f.t >= s);
-    const i1 = Math.max(i0, frames.findIndex((f) => f.t >= e));
-    const conf = clamp(c * base * (0.5 + 0.5 * visAll(Math.max(0, i0), i1 >= 0 ? i1 : n - 1)), 0, 1);
-    return { key, label: PHASE_META[key].label, start: s, end: e, duration: Math.max(0, e - s), confidence: Number(conf.toFixed(2)) };
-  });
+  const phases: Phase[] = [];
+  const add = (key: PhaseKey, s: number | null, e: number | null, c: number, parts: Series[], approx = false, note?: string) => {
+    if (s == null || e == null || !(e > s)) return;
+    const cc = conf(c, s, e, parts);
+    phases.push({ key, label: PHASE_META[key].label, lane: PHASE_META[key].lane, start: s, end: e, duration: e - s, confidence: cc, approx: approx || cc < 0.45, ...(note ? { note } : {}) });
+  };
 
-  void ANALYSIS_VERSION;
+  if (strideClear) {
+    add('base', tn(BS), t(SS), baseClipped ? 0.55 : 0.8, [FA, BA], baseClipped,
+      baseClipped ? 'Feet were already set when the clip starts — Base begins before the clip.' : undefined);
+    add('frontStride', t(SS), t(FP), strideConf, [FA]);
+  }
+  if (shWin) {
+    const s0 = coilStart ?? shWin.start;
+    add('shoulderRotation', t(s0), t(shWin.end), 0.5, [SH, ls, rs], true,
+      coilStart != null ? 'Includes the early coil (shoulders turning away from the target).' : 'No early coil was seen — phase starts at the forward turn.');
+  }
+  if (hipWin) add('hipDrive', t(hipWin.start), t(hipWin.end), 0.45, [lh, rh], true);
+  const btEnd = events.backstrokeEnd;
+  if (HB != null && btEnd != null) {
+    add('backstroke', t(HB), btEnd, BE != null ? hbConf * 0.9 : 0.3, [W, EL], BE == null,
+      BE == null ? 'No distinct takeback turnaround — the ball appears to go straight up to 90.' : undefined);
+  } else if (HB == null) notes.push('Hands break not found — Backstroke not detected.');
+  add('elbowPath', t(MER), t(R), relClarity * 0.75, [W, EL, SH]);
+  if (FLEX != null) add('elbowExtension', t(FLEX), t(R), relClarity * 0.65, [W, EL, SH]);
+  phases.sort((a, b) => PHASE_ORDER_INDEX[a.key] - PHASE_ORDER_INDEX[b.key]);
+
+  const moments: Moment[] = [];
+  if (U90 != null && u90) {
+    const c = conf(clamp(0.55 - u90.cost * 0.08, 0.2, 0.55), t(U90), t(U90), [W, EL, SH]);
+    moments.push({
+      key: 'upper90', label: MOMENT_META.upper90.label, lane: 'arm', t: t(U90), confidence: c, approx: true,
+      elbowAngleDeg: Number(elbowAngle[U90].toFixed(1)), elbowHeight: Number(elbowHeight[U90].toFixed(2)),
+    });
+  } else notes.push('Upper 90 Position not detected (no frame with the elbow near 90° at shoulder height and the forearm up).');
+
   return {
-    handedness, throwDir, events, phases, peakWristSpeed, maxSeparationDeg,
+    handedness, throwDir, events, phases, moments, peakWristSpeed, maxSeparationDeg,
     kinematic: { hipPeak, shoulderPeak, wristPeak: t(R) },
     torsoLen, detectionRate, notes, wristSpeed,
   };
 }
 
-/** The phase active at time t (or null outside all phases). */
-export function phaseAt(phases: Phase[], t: number): Phase | null {
-  for (const p of phases) if (t >= p.start && t < p.end) return p;
-  const last = phases[phases.length - 1];
-  if (last && t >= last.start && t <= last.end) return last;
-  return null;
+const PHASE_ORDER_INDEX: Record<PhaseKey, number> = {
+  base: 0, frontStride: 1, shoulderRotation: 2, hipDrive: 3, backstroke: 4, elbowPath: 5, elbowExtension: 6,
+};
+
+/** All phases active at time t (several can be active at once — the lanes overlap). */
+export function activePhases(phases: Phase[], t: number): Phase[] {
+  return phases.filter((p) => t >= p.start && t < p.end);
+}
+
+/** Overlap (ms) between two phases; 0 if they don't overlap or either is missing. */
+export function overlapMs(a: Pick<Phase, 'start' | 'end'> | null | undefined, b: Pick<Phase, 'start' | 'end'> | null | undefined): number {
+  if (!a || !b) return 0;
+  return Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start));
+}
+
+/** Pack phases of one lane into rows so that phases in the same row never overlap (greedy, stable). */
+export function packRows<T extends { start: number; end: number }>(items: T[], preferred?: (x: T) => number): T[][] {
+  const rows: T[][] = [];
+  const sorted = items.slice().sort((a, b) => a.start - b.start);
+  for (const it of sorted) {
+    const pref = preferred ? preferred(it) : 0;
+    const fits = (r: T[] | undefined) => !r || r.every((o) => it.start >= o.end || it.end <= o.start);
+    let k = pref;
+    while (!fits(rows[k])) k++;
+    (rows[k] ??= []).push(it);
+  }
+  for (let i = 0; i < rows.length; i++) rows[i] ??= [];
+  return rows;
 }

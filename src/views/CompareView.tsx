@@ -1,7 +1,9 @@
 import { ArrowLeftRight, Columns2, Download, GitCompareArrows, ImageDown, Layers, Lightbulb, Plus, Sparkles, Star } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { compareAnalyses } from '../analysis/compare';
-import { PHASE_META, SessionRecord } from '../analysis/types';
+import { LANES, MOMENT_META, PHASE_META, SessionRecord } from '../analysis/types';
+import { InfoButton } from '../components/Glossary';
+import { OverlayToggles } from '../components/OverlayToggles';
 import { PathPlot } from '../components/PathPlot';
 import { Stage, StageHandle } from '../components/Stage';
 import { Timeline } from '../components/Timeline';
@@ -64,7 +66,13 @@ function CompareInner({ A, B, all }: { A: SessionRecord; B: SessionRecord; all: 
   const [busy, setBusy] = useState(false);
   const sa = useRef<StageHandle>(null), sb = useRef<StageHandle>(null);
   const overlays = settings.overlays;
-  useTransportKeys(clock, { r: () => clock.seek(0), o: () => setMode((m) => (m === 'side' ? 'overlay' : 'side')) });
+  const motionOnly = !settings.showVideo;
+  const setOv = (k: 'skeleton' | 'ball' | 'angles') => setSettings({ overlays: { ...overlays, [k]: !overlays[k] } });
+  const toggleVideo = () => setSettings({ showVideo: !settings.showVideo });
+  useTransportKeys(clock, {
+    r: () => clock.seek(0), o: () => setMode((m) => (m === 'side' ? 'overlay' : 'side')),
+    s: () => setOv('skeleton'), b: () => setOv('ball'), a: () => setOv('angles'), v: toggleVideo, V: toggleVideo,
+  });
 
   const anyDemo = A.isDemo || B.isDemo;
   const opt = (s: SessionRecord) => <option key={s.id} value={s.id}>{s.kind === 'reference' ? '★ ' : ''}{s.name}</option>;
@@ -109,27 +117,35 @@ function CompareInner({ A, B, all }: { A: SessionRecord; B: SessionRecord; all: 
 
       <div className="row wrap" style={{ margin: '14px 0 10px' }}>
         <Segmented value={mode} onChange={setMode} ariaLabel="View mode" options={[{ value: 'side', label: <><Columns2 size={14} />Side by side</> }, { value: 'overlay', label: <><Layers size={14} />Overlay</> }]} />
-        <span className="faint" style={{ fontSize: 12 }}>{mode === 'overlay' ? 'Reference skeleton & ball path drawn over your video, scaled to your torso and anchored at the hips at release.' : 'Both clips play on one clock, synced so release happens at the same instant.'}</span>
+        <span className="faint" style={{ fontSize: 12 }}>{mode === 'overlay'
+          ? (motionOnly ? 'Motion only: your skeleton (white, cyan arm) and ball (cyan) vs the reference ghost (dashed orange), scaled to your torso and anchored at the hips at release.' : 'Reference skeleton & ball path drawn over your video, scaled to your torso and anchored at the hips at release.')
+          : 'Both clips play on one clock, synced so release happens at the same instant.'}{motionOnly && mode === 'side' ? ' Motion only: videos hidden.' : ''}</span>
       </div>
 
       {mode === 'side' ? (
         <div className="cmp-stages">
-          <Stage ref={sa} analysis={a} video={A.video} isDemo={A.isDemo} time={clock.time + relA} playing={clock.playing} rate={clock.rate} overlays={overlays} accent={USER} trailColor={USER} maxHeight="52vh"
+          <Stage ref={sa} analysis={a} video={A.video} isDemo={A.isDemo} time={clock.time + relA} playing={clock.playing} rate={clock.rate} overlays={overlays} motionOnly={motionOnly} accent={USER} trailColor={USER} maxHeight="52vh"
             label={<span className="badge user">{A.name}</span>} />
-          <Stage ref={sb} analysis={b} video={B.video} isDemo={B.isDemo} time={clock.time + relB} playing={clock.playing} rate={clock.rate} overlays={overlays} accent={REF} trailColor={REF} maxHeight="52vh"
+          <Stage ref={sb} analysis={b} video={B.video} isDemo={B.isDemo} time={clock.time + relB} playing={clock.playing} rate={clock.rate} overlays={overlays} motionOnly={motionOnly} accent={REF} trailColor={REF} maxHeight="52vh"
             label={<span className="badge ref">{B.name}</span>} />
         </div>
       ) : (
-        <Stage ref={sa} analysis={a} video={A.video} isDemo={A.isDemo} time={clock.time + relA} playing={clock.playing} rate={clock.rate} overlays={overlays} accent={USER} trailColor={USER}
+        <Stage ref={sa} analysis={a} video={A.video} isDemo={A.isDemo} time={clock.time + relA} playing={clock.playing} rate={clock.rate} overlays={overlays} motionOnly={motionOnly} accent={USER} trailColor={USER}
           ghost={{ analysis: b, color: REF }} maxHeight="64vh" label={<span className="row" style={{ gap: 6 }}><span className="badge user">{A.name}</span><span className="badge ref">ghost: {B.name}</span></span>} />
       )}
 
       <Transport clock={clock} onRelease={() => clock.seek(0)}
-        timeLabel={<>τ <b>{fmtSigned(clock.time, 0)}</b> ms from release</>} />
+        timeLabel={<>τ <b>{fmtSigned(clock.time, 0)}</b> ms from release</>}
+        right={<div className="toggles hide-mobile"><OverlayToggles overlays={overlays} showVideo={settings.showVideo} onToggle={setOv} onToggleVideo={toggleVideo} /></div>} />
       <div className="timeline-card">
         <Timeline range={clock.range} time={clock.time} onSeek={clock.seek} axisFormat={tauFmt}
-          rows={[{ label: <span style={{ color: USER }}>{A.athlete || 'You'}</span>, phases: a.phases, shift: -relA }, { label: <span style={{ color: REF }}>{B.athlete || 'Reference'}</span>, phases: b.phases, shift: -relB }]}
-          markers={[{ t: 0, label: 'Release', color: '#fff' }]} />
+          tracks={[
+            { phases: a.phases, moments: a.moments, events: a.events, shift: -relA, label: A.athlete || A.name },
+            { phases: b.phases, moments: b.moments, events: b.events, shift: -relB, label: B.athlete || B.name },
+          ]} />
+      </div>
+      <div className="toggles hide-desktop cmp-mobile-toggles" style={{ marginTop: 10 }}>
+        <OverlayToggles overlays={overlays} showVideo={settings.showVideo} onToggle={setOv} onToggleVideo={toggleVideo} keys={false} />
       </div>
 
       <div className="cmp-layout">
@@ -158,21 +174,56 @@ function CompareInner({ A, B, all }: { A: SessionRecord; B: SessionRecord; all: 
           </div>
           {tab === 'timing' && (
             <div className="card">
-              <div className="card-h"><h3>Phase durations</h3><span className="faint" style={{ fontSize: 11 }}>ms · Δ = you − ref</span></div>
+              <div className="card-h"><h3>Phase timing</h3><span className="faint" style={{ fontSize: 11 }}>ms · Δ = you − ref</span></div>
               <div className="card-b" style={{ overflowX: 'auto' }}>
-                <table className="ptable">
-                  <thead><tr><th>Phase</th><th className="r">You</th><th className="r">Ref</th><th className="r">Δ</th></tr></thead>
+                <table className="ptable cmp-table">
+                  <thead><tr><th>Phase</th><th className="r">You</th><th className="r">Ref</th><th className="r" title="Duration difference">Δ dur</th><th className="r" title="Start difference, relative to release (− = you start earlier)">Δ start</th><th className="r" title="End difference, relative to release (− = you finish earlier)">Δ end</th></tr></thead>
                   <tbody>
-                    {cmp.phases.map((p) => (
-                      <tr key={p.key} onClick={() => clock.seek((p.startRelA))} style={{ cursor: 'pointer' }}>
-                        <td><span className="row" style={{ gap: 8 }}><i className="dot" style={{ background: PHASE_META[p.key].color }} />{p.label}</span></td>
-                        <td className="r num">{Math.round(p.durA)}</td><td className="r num">{Math.round(p.durB)}</td>
-                        <td className={`r num ${p.verdict === 'similar' ? 'delta-zero' : p.delta > 0 ? 'delta-pos' : 'delta-neg'}`}>{fmtSigned(p.delta)}{p.deltaPct != null && <span className="faint" style={{ fontSize: 10.5, marginLeft: 4 }}>{fmtSigned(p.deltaPct, 0)}%</span>}</td>
+                    {LANES.map((ln) => (
+                      <Fragment key={ln.key}>
+                        <tr className="lane-h"><td colSpan={6}>{ln.label}</td></tr>
+                        {cmp.phases.filter((p) => p.lane === ln.key).map((p) => (
+                          <tr key={p.key} className={`${p.verdict === 'missing' ? 'missing' : ''} ${p.approx ? 'approx' : ''}`} onClick={() => p.startRelA != null && clock.seek(p.startRelA)} style={{ cursor: 'pointer' }}>
+                            <td><span className="pname"><i className="dot" style={{ background: PHASE_META[p.key].color }} />{PHASE_META[p.key].short}<InfoButton term={p.key} />{p.approx && <span className="approx-tag">approx.</span>}</span></td>
+                            <td className="r num">{p.durA != null ? Math.round(p.durA) : <span className="faint" title="not detected">n/d</span>}</td>
+                            <td className="r num">{p.durB != null ? Math.round(p.durB) : <span className="faint" title="not detected">n/d</span>}</td>
+                            <td className={`r num ${p.verdict === 'similar' || p.delta == null ? 'delta-zero' : p.delta > 0 ? 'delta-pos' : 'delta-neg'}`}>{p.delta != null ? fmtSigned(p.delta) : '—'}</td>
+                            <td className="r num">{p.startDelta != null ? fmtSigned(p.startDelta) : '—'}</td>
+                            <td className="r num">{p.endDelta != null ? fmtSigned(p.endDelta) : '—'}</td>
+                          </tr>
+                        ))}
+                        {ln.key === 'arm' && (
+                          <tr className={cmp.upper90.delta == null ? 'missing' : 'approx'} onClick={() => cmp.upper90.a != null && clock.seek(cmp.upper90.a)} style={{ cursor: 'pointer' }}>
+                            <td><span className="pname"><i className="diamond" style={{ background: MOMENT_META.upper90.color }} />Upper 90<InfoButton term="upper90" /><span className="approx-tag">approx.</span></span></td>
+                            <td className="r num" title="ms before release">{cmp.upper90.a != null ? fmtSigned(cmp.upper90.a) : 'n/d'}</td>
+                            <td className="r num" title="ms before release">{cmp.upper90.b != null ? fmtSigned(cmp.upper90.b) : 'n/d'}</td>
+                            <td className="r faint">—</td>
+                            <td className="r num" title="Upper 90 time relative to release, you − ref">{cmp.upper90.delta != null ? fmtSigned(cmp.upper90.delta) : '—'}</td>
+                            <td className="r faint">—</td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    ))}
+                  </tbody>
+                </table>
+                <div className="faint" style={{ fontSize: 11.5, marginTop: 8 }}>
+                  All times relative to Release. <span className="delta-neg">Green</span> = your phase is shorter, <span className="delta-pos">red</span> = longer; grey = within one frame or 8%. Upper 90 row: time before release (moment, no duration). n/d = not detected.
+                </div>
+                <h4 className="cmp-sub">Overlaps</h4>
+                <table className="ptable cmp-table">
+                  <thead><tr><th>Phases running together</th><th className="r">You</th><th className="r">Ref</th><th className="r">Δ</th></tr></thead>
+                  <tbody>
+                    {cmp.overlaps.map((o) => (
+                      <tr key={o.label} title={o.hint} style={{ cursor: 'default' }}>
+                        <td>{o.label}</td>
+                        <td className="r num">{o.a != null ? Math.round(o.a) : 'n/d'}</td>
+                        <td className="r num">{o.b != null ? Math.round(o.b) : 'n/d'}</td>
+                        <td className="r num">{o.delta != null ? fmtSigned(o.delta) : '—'}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-                <div className="faint" style={{ fontSize: 11.5, marginTop: 8 }}><span className="delta-neg">Green</span> = your phase is shorter, <span className="delta-pos">red</span> = longer; grey = within one frame or 8%.</div>
+                <div className="faint" style={{ fontSize: 11.5, marginTop: 6 }}>ms that both phases are active at the same time. Hover a row for what it means.</div>
               </div>
             </div>
           )}

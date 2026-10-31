@@ -57,7 +57,10 @@ export interface DemoClip {
   frames: PoseFrame[];
   ball: BallPoint[];
   /** Ground-truth event times used to generate the motion (ms). */
-  truth: { motionStart: number; strideStart: number; footPlant: number; maxLayback: number; release: number; followEnd: number };
+  truth: {
+    motionStart: number; baseStart: number; handsBreak: number; strideStart: number; footPlant: number;
+    backstrokeEnd: number; upper90: number; maxLayback: number; release: number; followEnd: number;
+  };
   meta: { width: number; height: number; fps: number };
 }
 
@@ -73,22 +76,31 @@ export function generateDemoThrow(p: DemoParams): DemoClip {
   const frames: PoseFrame[] = [];
   const nFrames = Math.round(end * p.fps);
 
-  // Throwing-arm keyframes (absolute angles, degrees, y-up, continuous unwrapped values).
-  const U = { set: -100, load: -185, plant: -178, mer: -170, rel: -262 + p.slotDrop, fol: -420 };
-  const F = { set: 60, load: 100, plant: 98, mer: 128, rel: 80 + p.slotDrop * 0.5, fol: -100 };
+  // Arm-lane timing: Backstroke ends in the "opposite L" right around front-foot plant (FDT model),
+  // the hips then carry the arm up to Upper 90, then max layback, then release.
+  const tBt = e2 - 0.03;
+  const tU90 = e2 + 0.55 * (e3 - e2);
+  const tSettle = Math.min(0.2, e0 * 0.55); // back foot settles into the Base (end of a short drop step)
+
+  // Throwing-arm keyframes (absolute angles of upper arm U and forearm F, degrees, y-up, unwrapped).
+  //   set: ball on the chest · bt: opposite L (ball back, forearm flat) · u90: elbow 90° at shoulder height,
+  //   forearm vertical · mer: forearm laid back, elbow most bent · rel: arm extended over the top.
+  const U = { set: -100, bt: -105, u90: -180, mer: -155, rel: -262 + p.slotDrop, fol: -420 };
+  const F = { set: 60, bt: 160, u90: 90, mer: 108, rel: 80 + p.slotDrop * 0.5, fol: -100 };
   const armAt = (t: number): [number, number] => {
-    if (t < e1) { const u = ss(e0, e1, t); return [lerp(U.set, U.load, u), lerp(F.set, F.load, u)]; }
-    if (t < e2) { const u = ss(e1, e2, t); return [lerp(U.load, U.plant, u), lerp(F.load, F.plant, u)]; }
-    if (t < e3) { const u = ss(e2, e3, t); return [lerp(U.plant, U.mer, u), lerp(F.plant, F.mer, u)]; }
+    if (t < tBt) { const u = ss(e0, tBt, t); return [lerp(U.set, U.bt, u), lerp(F.set, F.bt, u)]; }
+    if (t < tU90) { const u = ss(tBt, tU90, t); return [lerp(U.bt, U.u90, u), lerp(F.bt, F.u90, u)]; }
+    if (t < e3) { const u = ss(tU90, e3, t); return [lerp(U.u90, U.mer, u), lerp(F.u90, F.mer, u)]; }
     if (t < e4) { const u = ((t - e3) / (e4 - e3)) ** 2; return [lerp(U.mer, U.rel, u), lerp(F.mer, F.rel, u)]; }
     const s = Math.min(1, (t - e4) / (e5 - e4));
     const u = 1 - (1 - s) ** 2;
     return [lerp(U.rel, U.fol, u), lerp(F.rel, F.fol, u)];
   };
+  // Glove (lead) arm: both hands on the ball at set, then the front arm points at the target and tucks.
   const glove = (t: number): [number, number] => {
-    const a = ss(e0, e1, t), b = ss(e1, e2, t), c = ss(e2, e4, t), d = ss(e4, e5, t);
-    const u = -80 + a * 0 + b * 95 - c * 120 - d * 20;
-    const f = 70 + b * -55 + c * -20 + d * -30;
+    const a = ss(e0, e1, t), c = ss(e2, e4 + 0.05, t), d = ss(e4, e5, t);
+    const u = -125 + a * 105 - c * 80 - d * 10;
+    const f = 137 - a * 127 - c * 50 - d * 20;
     return [u, f];
   };
 
@@ -100,8 +112,9 @@ export function generateDemoThrow(p: DemoParams): DemoClip {
     const hy = ground - 1.55 * T + dip + 0.06 * T * ss(e2, e4, t);
     const lean = -8 * ss(e0, e1, t) + 30 * ss(e2, e5, t);
     const scx = hx + T * Math.sin(rad(lean)), scy = hy - T * Math.cos(rad(lean));
+    // Hip Drive starts just before plant; shoulders coil ~18° away during the backstroke, then turn forward after the hips.
     const hipRot = 82 * ss(e2 - 0.04, e3 + 0.02, t);
-    const shRot = 88 * ss(e3 - 0.05, e4 + 0.03, t);
+    const shRot = -18 * ss(e0 + 0.05, tBt, t) + 106 * ss(tU90 - 0.06, e4 + 0.03, t);
     const wH = 0.32 * T, wS = 0.42 * T;
     // lead (left) side points to +x when closed.
     const lHip = { x: hx + wH * Math.cos(rad(hipRot)), y: hy, z: -wH * Math.sin(rad(hipRot)) };
@@ -110,7 +123,12 @@ export function generateDemoThrow(p: DemoParams): DemoClip {
     const rSh = { x: scx - wS * Math.cos(rad(shRot)), y: scy, z: wS * Math.sin(rad(shRot)) };
 
     // Feet.
-    const backAnkle = { x: hip0x - 0.4 * T + 0.35 * T * ss(e4 + 0.05, e5, t), y: ground - 0.12 * T * Math.sin(Math.PI * ss(e4 + 0.05, e5, t)), z: 0.1 * T };
+    const settle = ss(0.02, tSettle, t);
+    const backAnkle = {
+      x: hip0x - 0.4 * T - 0.3 * T * (1 - settle) + 0.35 * T * ss(e4 + 0.05, e5, t),
+      y: ground - 0.12 * T * Math.sin(Math.PI * ss(e4 + 0.05, e5, t)) - 0.1 * T * Math.sin(Math.PI * settle),
+      z: 0.1 * T,
+    };
     const su = ss(e1, e2, t);
     const lift = strideU > 0 && strideU < 1 ? Math.sin(Math.PI * Math.min(1, strideU * 1.15)) * 0.35 * T : 0;
     const frontAnkle = { x: hip0x + 0.35 * T + p.strideLen * T * su, y: ground - Math.max(0, lift), z: -0.1 * T };
@@ -182,7 +200,10 @@ export function generateDemoThrow(p: DemoParams): DemoClip {
   const ms = (s: number) => Math.round(s * 1000);
   return {
     frames, ball,
-    truth: { motionStart: ms(e0), strideStart: ms(e1), footPlant: ms(e2), maxLayback: ms(e3), release: ms(e4), followEnd: ms(e5) },
+    truth: {
+      motionStart: ms(e0), baseStart: ms(tSettle), handsBreak: ms(e0), strideStart: ms(e1), footPlant: ms(e2),
+      backstrokeEnd: ms(tBt), upper90: ms(tU90), maxLayback: ms(e3), release: ms(e4), followEnd: ms(e5),
+    },
     meta: { width: W, height: H, fps: p.fps },
   };
 }

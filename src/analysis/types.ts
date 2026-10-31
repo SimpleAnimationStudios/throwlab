@@ -19,30 +19,75 @@ export interface PoseFrame {
 
 export type Handedness = 'right' | 'left';
 
+/** The three swimlanes of the throwing timeline. Phases in different lanes may overlap in time. */
+export type Lane = 'footwork' | 'body' | 'arm';
+
+/**
+ * Throwing phases (the user's own terminology, approved Oct 30 2026).
+ * Footwork: Base, Front Stride · Body: Shoulder Rotation (incl. early coil), Hip Drive ·
+ * Arm: Backstroke, Elbow Path, Elbow Extension. "Upper 90 Position" is a single moment (see MomentKey).
+ */
 export type PhaseKey =
-  | 'set'
-  | 'load'
-  | 'stride'
-  | 'rotation'
-  | 'acceleration'
-  | 'release'
-  | 'follow';
+  | 'base'
+  | 'frontStride'
+  | 'shoulderRotation'
+  | 'hipDrive'
+  | 'backstroke'
+  | 'elbowPath'
+  | 'elbowExtension';
+
+/** Instant (zero-duration) positions shown as markers on a lane. */
+export type MomentKey = 'upper90';
+
+/** Event lines drawn across all lanes. */
+export type EventKey = 'release' | 'footPlant' | 'maxLayback' | 'frontFootLift' | 'handsBreak';
 
 export interface Phase {
   key: PhaseKey;
   label: string;
+  lane: Lane;
   start: number;
   end: number;
   duration: number;
   /** 0..1 heuristic confidence. */
   confidence: number;
+  /** True when the detector itself considers the boundaries approximate (shown faded with "approx."). */
+  approx?: boolean;
+  /** Extra detail, e.g. whether the shoulder coil was seen. */
+  note?: string;
 }
 
+export interface Moment {
+  key: MomentKey;
+  label: string;
+  lane: Lane;
+  t: number;
+  confidence: number;
+  approx?: boolean;
+  /** 2-D elbow angle (shoulder–elbow–wrist) at the moment, degrees. Foreshortened; approximate. */
+  elbowAngleDeg?: number | null;
+  /** Elbow height relative to the throwing shoulder in torso lengths (+ = above). */
+  elbowHeight?: number | null;
+}
+
+/**
+ * Detected instants (ms). Fields are null when the detector could not find them —
+ * values are never invented. motionStart / followEnd are internal helpers (ball path window, clip range).
+ */
 export interface ThrowEvents {
   motionStart: number;
-  strideStart: number;
-  footPlant: number;
+  /** Feet settle into the Base (start of Base). */
+  baseStart: number | null;
+  handsBreak: number | null;
+  /** Front foot lifts (start of Front Stride). */
+  strideStart: number | null;
+  /** Front-foot plant (end of Front Stride). */
+  footPlant: number | null;
+  /** End of Backstroke (turnaround: forearm stops going back and starts rising). */
+  backstrokeEnd: number | null;
   maxLayback: number;
+  /** Minimum 2-D elbow angle after the backstroke (start of Elbow Extension). */
+  maxElbowFlex: number | null;
   release: number;
   followEnd: number;
 }
@@ -82,7 +127,10 @@ export interface Analysis {
   handedness: Handedness;
   frames: PoseFrame[];
   events: ThrowEvents;
+  /** Detected phases only. A phase that could not be detected is absent (UI shows it as "not detected"). */
   phases: Phase[];
+  /** Detected moments (Upper 90 Position). Absent when not detected. */
+  moments: Moment[];
   /** Final merged ball path (hand estimate + flight track + manual keyframes + interpolation). */
   ball: BallPoint[];
   /** Raw automatic post-release flight track (before merge). */
@@ -127,7 +175,8 @@ export interface SessionRecord {
   opts?: { fps: 'auto' | number; model: 'lite' | 'full'; hand?: 'auto' | Handedness };
 }
 
-export const ANALYSIS_VERSION = 1;
+/** v1 = old 7-phase sequential model (set/load/stride/...); v2 = 3-lane overlapping model. */
+export const ANALYSIS_VERSION = 2;
 
 /** MediaPipe Pose landmark indices used by the analysis. */
 export const LM = {
@@ -152,14 +201,36 @@ export const LM = {
   rFoot: 32,
 } as const;
 
-export const PHASE_META: Record<PhaseKey, { label: string; short: string; color: string; desc: string }> = {
-  set: { label: 'Set / Stance', short: 'Set', color: '#64748b', desc: 'Balanced stance before any throwing motion begins.' },
-  load: { label: 'Drop / Load', short: 'Load', color: '#a78bfa', desc: 'Weight shifts back and the ball is brought to the load position.' },
-  stride: { label: 'Stride', short: 'Stride', color: '#38bdf8', desc: 'Front foot lifts and strides toward the target until it plants.' },
-  rotation: { label: 'Rotation / Cocking', short: 'Rotate', color: '#34d399', desc: 'Hips then shoulders rotate while the arm reaches maximum layback.' },
-  acceleration: { label: 'Arm Acceleration', short: 'Accel', color: '#fbbf24', desc: 'From max layback the arm whips forward toward release.' },
-  release: { label: 'Release', short: 'Release', color: '#f43f5e', desc: 'Ball leaves the hand at peak hand speed.' },
-  follow: { label: 'Follow-through', short: 'Follow', color: '#fb7185', desc: 'Arm decelerates across the body; weight transfers onto front leg.' },
+export interface PhaseMeta { label: string; short: string; color: string; lane: Lane; /** Fixed sub-row inside the lane (overlapping phases in one lane stack). */ row: number; desc: string }
+
+export const LANES: { key: Lane; label: string }[] = [
+  { key: 'footwork', label: 'Footwork' },
+  { key: 'body', label: 'Body' },
+  { key: 'arm', label: 'Arm' },
+];
+/** Number of sub-rows per lane (phases that overlap inside one lane sit on different rows). */
+export const LANE_ROWS: Record<Lane, number> = { footwork: 1, body: 2, arm: 2 };
+
+export const PHASE_META: Record<PhaseKey, PhaseMeta> = {
+  base: { label: 'Base', short: 'Base', color: '#93c5fd', lane: 'footwork', row: 0, desc: 'Balanced throwing platform before the front foot lifts.' },
+  frontStride: { label: 'Front Stride', short: 'Front Stride', color: '#3b82f6', lane: 'footwork', row: 0, desc: 'Front foot lifts and steps toward the target, ending at front-foot plant.' },
+  shoulderRotation: { label: 'Shoulder Rotation', short: 'Shoulder Rot.', color: '#34d399', lane: 'body', row: 0, desc: 'Early coil away from the target, then the shoulders turn toward it after the hips.' },
+  hipDrive: { label: 'Hip Drive', short: 'Hip Drive', color: '#a3e635', lane: 'body', row: 1, desc: 'Back leg drives the back hip forward and around; the hips open toward the target.' },
+  backstroke: { label: 'Backstroke', short: 'Backstroke', color: '#fbbf24', lane: 'arm', row: 0, desc: 'Ball taken back from the chest after the hands break, until it turns to rise.' },
+  elbowPath: { label: 'Elbow Path', short: 'Elbow Path', color: '#f472b6', lane: 'arm', row: 0, desc: 'Forward path of the elbow, leading the hand, from max layback to release.' },
+  elbowExtension: { label: 'Elbow Extension', short: 'Elbow Ext.', color: '#f43f5e', lane: 'arm', row: 1, desc: 'Elbow straightens from its most-bent point through release.' },
 };
 
-export const PHASE_ORDER: PhaseKey[] = ['set', 'load', 'stride', 'rotation', 'acceleration', 'release', 'follow'];
+export const MOMENT_META: Record<MomentKey, PhaseMeta> = {
+  upper90: { label: 'Upper 90 Position', short: 'Upper 90', color: '#fb923c', lane: 'arm', row: 0, desc: 'The moment the ball has come out of the backstroke and the arm is at ~90° behind the head.' },
+};
+
+export const EVENT_META: Record<EventKey, { label: string; short: string; color: string; dash: string }> = {
+  release: { label: 'Release', short: 'Release', color: '#ffffff', dash: 'solid' },
+  footPlant: { label: 'Front-Foot Plant', short: 'Plant', color: '#93c5fd', dash: 'dashed' },
+  maxLayback: { label: 'Max Layback', short: 'Layback', color: '#fda4af', dash: 'dotted' },
+  frontFootLift: { label: 'Front-Foot Lift', short: 'Lift', color: '#93c5fd', dash: 'dotted' },
+  handsBreak: { label: 'Hands Break', short: 'Break', color: '#fde68a', dash: 'dotted' },
+};
+
+export const PHASE_ORDER: PhaseKey[] = ['base', 'frontStride', 'shoulderRotation', 'hipDrive', 'backstroke', 'elbowPath', 'elbowExtension'];

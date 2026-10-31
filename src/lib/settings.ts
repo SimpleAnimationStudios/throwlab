@@ -3,6 +3,8 @@ export interface Settings {
   model: 'lite' | 'full';
   onboarded: boolean;
   overlays: { skeleton: boolean; ball: boolean; angles: boolean; phaseLabel: boolean };
+  /** false = "Motion only": the video image is hidden (it keeps playing in sync) and only the overlays are drawn on a clean backdrop. */
+  showVideo: boolean;
 }
 
 const KEY = 'throwlab.settings.v1';
@@ -11,6 +13,7 @@ const DEFAULTS: Settings = {
   model: 'full',
   onboarded: false,
   overlays: { skeleton: true, ball: true, angles: false, phaseLabel: true },
+  showVideo: true,
 };
 
 export function loadSettings(): Settings {
@@ -18,7 +21,7 @@ export function loadSettings(): Settings {
     const raw = localStorage.getItem(KEY);
     if (!raw) return DEFAULTS;
     const s = JSON.parse(raw);
-    return { ...DEFAULTS, ...s, overlays: { ...DEFAULTS.overlays, ...(s.overlays || {}) } };
+    return { ...DEFAULTS, ...s, showVideo: s.showVideo !== false, overlays: { ...DEFAULTS.overlays, ...(s.overlays || {}) } };
   } catch {
     return DEFAULTS;
   }

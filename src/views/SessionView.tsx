@@ -2,9 +2,11 @@ import { Activity, ArrowLeft, Crosshair, Download, Eraser, Footprints, GitCompar
 import { useMemo, useRef, useState } from 'react';
 import { buildAnalysis, rebuildBall } from '../analysis/analyze';
 import { normalizePath } from '../analysis/compare';
-import { phaseAt } from '../analysis/phases';
+import { activePhases } from '../analysis/phases';
 import { nearestIndex } from '../analysis/signal';
-import { Analysis, BallPoint, Handedness, PHASE_META, PHASE_ORDER, SessionRecord } from '../analysis/types';
+import { Analysis, BallPoint, EVENT_META, Handedness, PHASE_META, PHASE_ORDER, SessionRecord } from '../analysis/types';
+import { InfoButton } from '../components/Glossary';
+import { OverlayToggles } from '../components/OverlayToggles';
 import { PathPlot } from '../components/PathPlot';
 import { PhaseTable } from '../components/PhaseTable';
 import { Stage, StageHandle } from '../components/Stage';
@@ -43,6 +45,7 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
   const stageRef = useRef<StageHandle>(null);
   const overlays = settings.overlays;
   const setOv = (k: keyof Settings['overlays']) => setSettings({ overlays: { ...overlays, [k]: !overlays[k] } });
+  const toggleVideo = () => setSettings({ showVideo: !settings.showVideo });
   const accent = rec.kind === 'reference' ? '#ff9f43' : '#3de0ff';
   const canEditBall = !rec.isDemo && !!rec.video;
 
@@ -54,12 +57,12 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
 
   useTransportKeys(clock, {
     r: () => clock.seek(a.events.release), R: () => clock.seek(a.events.release),
-    s: () => setOv('skeleton'), b: () => setOv('ball'), a: () => setOv('angles'),
+    s: () => setOv('skeleton'), b: () => setOv('ball'), a: () => setOv('angles'), v: toggleVideo, V: toggleVideo,
     e: () => { if (canEditBall) { setEdit((x) => !x); setTab('ball'); } },
-    ...Object.fromEntries(PHASE_ORDER.map((_k, i) => [String(i + 1), () => clock.seek(a.phases[i].start)])),
+    ...Object.fromEntries(PHASE_ORDER.map((k, i) => [String(i + 1), () => { const p = a.phases.find((x) => x.key === k); if (p) clock.seek(p.start); }])),
   });
 
-  const cur = phaseAt(a.phases, clock.time);
+  const cur = activePhases(a.phases, clock.time);
   const frameIdx = nearestIndex(a.frames.map((f) => f.t), clock.time);
   const path = useMemo(() => normalizePath(a), [a]);
 
@@ -101,14 +104,16 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
     <>t <b>{(clock.time / 1000).toFixed(3)}</b>s · frame <b>{frameIdx + 1}</b>/{a.frames.length} · rel <b>{fmtSigned(clock.time - a.events.release, 0)}</b> ms</>
   );
   const ev = a.events;
-  const events = [
-    { k: 'Motion start', t: ev.motionStart, icon: <Activity size={14} /> },
-    { k: 'Stride start', t: ev.strideStart, icon: <Footprints size={14} /> },
-    { k: 'Foot plant', t: ev.footPlant, icon: <Footprints size={14} /> },
-    { k: 'Max layback', t: ev.maxLayback, icon: <Radar size={14} /> },
-    { k: 'Release', t: ev.release, icon: <Target size={14} /> },
-    { k: 'Follow-through end', t: ev.followEnd, icon: <Sparkles size={14} /> },
+  const u90 = a.moments.find((m) => m.key === 'upper90');
+  const events: { k: string; term?: string; t: number | null; icon: JSX.Element; approx?: boolean }[] = [
+    { k: EVENT_META.handsBreak.label, term: 'handsBreak', t: ev.handsBreak, icon: <Activity size={14} /> },
+    { k: EVENT_META.frontFootLift.label, term: 'frontFootLift', t: ev.strideStart, icon: <Footprints size={14} /> },
+    { k: EVENT_META.footPlant.label, term: 'footPlant', t: ev.footPlant, icon: <Footprints size={14} /> },
+    { k: 'Upper 90 Position', term: 'upper90', t: u90?.t ?? null, icon: <Sparkles size={14} />, approx: u90?.approx },
+    { k: EVENT_META.maxLayback.label, term: 'maxLayback', t: ev.maxLayback, icon: <Radar size={14} /> },
+    { k: EVENT_META.release.label, term: 'release', t: ev.release, icon: <Target size={14} /> },
   ];
+  const rel = (t: number | null) => (t != null ? Math.round(ev.release - t) : '—');
   const bm = a.ballMetrics;
   const flightConf = bm.flightPoints ? bm.flightConfidence : 0;
 
@@ -139,26 +144,21 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
         <div style={{ minWidth: 0 }}>
           <div className="stage-wrap">
             <Stage ref={stageRef} analysis={a} video={rec.video} isDemo={rec.isDemo} time={clock.time} playing={clock.playing} rate={clock.rate}
-              overlays={overlays} accent={accent} editBall={edit} onTap={onTap} maxHeight="68vh"
+              overlays={overlays} motionOnly={!settings.showVideo} accent={accent} editBall={edit} onTap={onTap} maxHeight="68vh"
               hud={edit ? <span className="hud-chip" style={{ color: 'var(--accent)' }}><MousePointerClick size={13} />Tap the ball</span> : null} />
           </div>
           <Transport clock={clock} timeLabel={timeLabel} onRelease={() => clock.seek(a.events.release)}
             right={<div className="toggles hide-mobile">
-              <button className={`btn sm ${overlays.skeleton ? 'on' : ''}`} onClick={() => setOv('skeleton')} title="Skeleton (S)">Skeleton</button>
-              <button className={`btn sm ${overlays.ball ? 'on' : ''}`} onClick={() => setOv('ball')} title="Ball trail (B)">Ball</button>
-              <button className={`btn sm ${overlays.angles ? 'on' : ''}`} onClick={() => setOv('angles')} title="Joint angles (A)">Angles</button>
+              <OverlayToggles overlays={overlays} showVideo={settings.showVideo} onToggle={setOv} onToggleVideo={toggleVideo} videoNote={edit && !settings.showVideo ? 'video stays visible while editing the ball' : undefined} />
             </div>} />
           <div className="timeline-card">
-            <Timeline range={clock.range} time={clock.time} onSeek={clock.seek} rows={[{ phases: a.phases }]}
-              markers={[{ t: ev.footPlant, label: 'Foot plant' }, { t: ev.release, label: 'Release', color: '#fff' }]}
-              spark={{ ts: a.frames.map((f) => f.t), vs: a.wristSpeed, color: accent, label: 'Hand speed' }}
-              activeKey={null} onPhaseClick={(k) => clock.seek(a.phases.find((p) => p.key === k)!.start)} />
+            <Timeline range={clock.range} time={clock.time} onSeek={clock.seek}
+              tracks={[{ phases: a.phases, moments: a.moments, events: ev }]}
+              spark={{ ts: a.frames.map((f) => f.t), vs: a.wristSpeed, color: accent, label: 'Hand speed' }} />
           </div>
           <div className="toggles" style={{ marginTop: 10 }}>
             <div className="hide-desktop row wrap" style={{ gap: 6 }}>
-              <button className={`btn sm ${overlays.skeleton ? 'on' : ''}`} onClick={() => setOv('skeleton')}>Skeleton</button>
-              <button className={`btn sm ${overlays.ball ? 'on' : ''}`} onClick={() => setOv('ball')}>Ball</button>
-              <button className={`btn sm ${overlays.angles ? 'on' : ''}`} onClick={() => setOv('angles')}>Angles</button>
+              <OverlayToggles overlays={overlays} showVideo={settings.showVideo} onToggle={setOv} onToggleVideo={toggleVideo} keys={false} />
             </div>
           </div>
           {a.notes.length > 0 && (
@@ -178,17 +178,20 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
           {tab === 'phases' && (
             <>
               <div className="card">
-                <div className="card-h"><h3>Throwing sequence</h3>{cur && <span className="badge" style={{ color: PHASE_META[cur.key].color }}><i className="dot" style={{ background: PHASE_META[cur.key].color }} />{PHASE_META[cur.key].short}</span>}</div>
-                <div className="card-b"><PhaseTable phases={a.phases} current={cur?.key} onSelect={(p) => clock.seek(p.start)} /></div>
+                <div className="card-h"><h3>Throwing sequence</h3><div className="row wrap" style={{ gap: 4, justifyContent: 'flex-end' }}>{cur.map((c) => <span key={c.key} className="badge" style={{ color: PHASE_META[c.key].color }}><i className="dot" style={{ background: PHASE_META[c.key].color }} />{PHASE_META[c.key].short}</span>)}</div></div>
+                <div className="card-b" style={{ overflowX: 'auto' }}><PhaseTable phases={a.phases} moments={a.moments} current={cur.map((c) => c.key)} onSelect={(t) => clock.seek(t)} /></div>
               </div>
               <div className="card">
                 <div className="card-h"><h3>Key events</h3><span className="faint" style={{ fontSize: 11 }}>ms · rel. to release</span></div>
                 <div className="card-b col" style={{ gap: 4 }}>
                   {events.map((e) => (
-                    <button key={e.k} className="btn ghost sm" style={{ justifyContent: 'flex-start', width: '100%' }} onClick={() => clock.seek(e.t)}>
-                      <span className="faint">{e.icon}</span><span className="grow" style={{ textAlign: 'left' }}>{e.k}</span>
-                      <span className="num">{Math.round(e.t)}</span><span className="num faint" style={{ width: 64, textAlign: 'right' }}>{fmtSigned(e.t - ev.release)}</span>
-                    </button>
+                    <div key={e.k} className="row" style={{ gap: 2 }}>
+                      <button className="btn ghost sm grow" style={{ justifyContent: 'flex-start' }} disabled={e.t == null} onClick={() => e.t != null && clock.seek(e.t)}>
+                        <span className="faint">{e.icon}</span><span className="grow" style={{ textAlign: 'left' }}>{e.k}{e.approx && <span className="faint"> · approx.</span>}</span>
+                        {e.t != null ? <><span className="num">{Math.round(e.t)}</span><span className="num faint" style={{ width: 64, textAlign: 'right' }}>{fmtSigned(e.t - ev.release)}</span></> : <span className="faint">not detected</span>}
+                      </button>
+                      {e.term && <InfoButton term={e.term} />}
+                    </div>
                   ))}
                 </div>
               </div>
@@ -255,10 +258,12 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
             <div className="card">
               <div className="card-h"><h3>Timing & mechanics</h3><button className="btn ghost sm" onClick={() => setHelpOpen(true)}><Info size={14} />How</button></div>
               <div className="card-b metric-grid">
-                <Metric k="Motion → release" v={Math.round(ev.release - ev.motionStart)} u="ms" s="total delivery time" />
-                <Metric k="Stride → release" v={Math.round(ev.release - ev.strideStart)} u="ms" />
-                <Metric k="Plant → release" v={Math.round(ev.release - ev.footPlant)} u="ms" s="lower = quicker" />
-                <Metric k="Layback → release" v={Math.round(ev.release - ev.maxLayback)} u="ms" s="arm acceleration" />
+                <Metric k="Hands break → release" v={rel(ev.handsBreak)} u="ms" s="total delivery time" />
+                <Metric k="Front stride → release" v={rel(ev.strideStart)} u="ms" />
+                <Metric k="Plant → release" v={rel(ev.footPlant)} u="ms" s="lower = quicker" />
+                <Metric k="Upper 90 → release" v={rel(u90?.t ?? null)} u="ms" s={u90 ? 'approx.' : 'not detected'} />
+                <Metric k="Plant → Upper 90" v={u90 && ev.footPlant != null ? fmtSigned(u90.t - ev.footPlant) : '—'} u="ms" s="+ = Upper 90 after plant (approx.)" />
+                <Metric k="Layback → release" v={Math.round(ev.release - ev.maxLayback)} u="ms" s="Elbow Path" />
                 <Metric k="Peak hand speed" v={fmtNum(a.peakWristSpeed, 1)} u="torso/s" s="relative to body size" />
                 <Metric k="Hip–shoulder sep." v={fmtNum(a.maxSeparationDeg, 0)} u="°" s="approx. (monocular depth)" />
                 <Metric k="Release angle" v={fmtNum(bm.releaseAngleDeg, 1)} u="°" s={bm.releaseAngleSource ?? 'n/a'} />

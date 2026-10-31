@@ -29,3 +29,8 @@ export function createDemoRecords(): SessionRecord[] {
   });
   return out;
 }
+
+/** Fresh copy of a demo record by id (used when migrating stored demo data to a new analysis version). */
+export function regenerateDemoRecord(r: SessionRecord): SessionRecord | null {
+  return createDemoRecords().find((d) => d.id === r.id) ?? null;
+}

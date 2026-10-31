@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildAnalysis } from '../src/analysis/analyze';
-import { compareAnalyses, normalizePath, pathDeviation, phaseDeltas, resampleByArc, NormPoint } from '../src/analysis/compare';
+import { compareAnalyses, normalizePath, overlapDeltas, pathDeviation, phaseDeltas, resampleByArc, upper90Rel, NormPoint } from '../src/analysis/compare';
 import { DEMO_ATHLETE, DEMO_REFERENCE, generateDemoThrow } from '../src/analysis/demo';
 import { Analysis } from '../src/analysis/types';
 
@@ -10,7 +10,9 @@ describe('comparison math', () => {
   it('identical throws have zero deltas and zero path deviation', () => {
     const a = mk();
     const c = compareAnalyses(a, a);
-    c.phases.forEach((p) => { expect(p.delta).toBe(0); expect(p.verdict).toBe('similar'); });
+    c.phases.forEach((p) => { expect(p.delta).toBe(0); expect(p.startDelta).toBe(0); expect(p.endDelta).toBe(0); expect(p.verdict).toBe('similar'); });
+    c.overlaps.forEach((o) => expect(o.delta).toBe(0));
+    expect(c.upper90.delta).toBe(0);
     expect(c.path.timeRms).toBeCloseTo(0, 9);
     expect(c.path.shapeRms).toBeCloseTo(0, 9);
     expect(c.alignOffset).toBe(0);
@@ -21,11 +23,13 @@ describe('comparison math', () => {
     const d = phaseDeltas(a, b);
     for (const p of d) {
       const pa = a.phases.find((x) => x.key === p.key)!, pb = b.phases.find((x) => x.key === p.key)!;
-      expect(p.delta).toBeCloseTo(pa.duration - pb.duration, 9);
-      if (p.verdict === 'slower') expect(p.delta).toBeGreaterThan(0);
-      if (p.verdict === 'faster') expect(p.delta).toBeLessThan(0);
+      expect(p.delta!).toBeCloseTo(pa.duration - pb.duration, 9);
+      expect(p.startDelta!).toBeCloseTo((pa.start - a.events.release) - (pb.start - b.events.release), 9);
+      expect(p.endDelta!).toBeCloseTo((pa.end - a.events.release) - (pb.end - b.events.release), 9);
+      if (p.verdict === 'slower') expect(p.delta!).toBeGreaterThan(0);
+      if (p.verdict === 'faster') expect(p.delta!).toBeLessThan(0);
     }
-    expect(d.find((p) => p.key === 'stride')!.verdict).toBe('slower');
+    expect(d.find((p) => p.key === 'frontStride')!.verdict).toBe('slower');
     const c = compareAnalyses(a, b, 'Ref');
     expect(c.insights.length).toBeGreaterThan(0);
     expect(c.alignOffset).toBeCloseTo(b.events.release - a.events.release, 9);
@@ -64,5 +68,29 @@ describe('comparison math', () => {
     expect(a.ballMetrics.releaseAngleDeg!).toBeGreaterThan(DEMO_ATHLETE.releaseAngle - 6);
     expect(a.ballMetrics.releaseAngleDeg!).toBeLessThan(DEMO_ATHLETE.releaseAngle + 1);
     expect(a.ballMetrics.releaseAngleDeg! - b.ballMetrics.releaseAngleDeg!).toBeGreaterThan(1);
+  });
+
+  it('overlap deltas and Upper 90 delta are computed relative to release', () => {
+    const a = mk(DEMO_ATHLETE), b = mk(DEMO_REFERENCE);
+    const o = overlapDeltas(a, b);
+    for (const x of o) { expect(x.a).not.toBeNull(); expect(x.b).not.toBeNull(); expect(x.delta!).toBeCloseTo(x.a! - x.b!, 9); }
+    const c = compareAnalyses(a, b);
+    const ua = a.moments.find((m) => m.key === 'upper90')!, ub = b.moments.find((m) => m.key === 'upper90')!;
+    expect(upper90Rel(a)).toBeCloseTo(ua.t - a.events.release, 9);
+    expect(c.upper90.delta!).toBeCloseTo((ua.t - a.events.release) - (ub.t - b.events.release), 9);
+    expect(c.upper90.a!).toBeLessThan(0); // before release
+  });
+
+  it('missing phases are reported as missing, never compared with invented values', () => {
+    const a = mk(DEMO_ATHLETE), b = mk(DEMO_REFERENCE);
+    const a2: Analysis = { ...a, phases: a.phases.filter((p) => p.key !== 'hipDrive'), moments: [] };
+    const d = phaseDeltas(a2, b).find((p) => p.key === 'hipDrive')!;
+    expect(d.verdict).toBe('missing');
+    expect(d.delta).toBeNull();
+    expect(d.durA).toBeNull();
+    const c = compareAnalyses(a2, b);
+    expect(c.upper90.delta).toBeNull();
+    expect(c.overlaps.find((o) => o.label.startsWith('Hip Drive ∩ Shoulder'))!.a).toBeNull();
+    expect(c.insights.some((s) => /Hip Drive was not detected/.test(s))).toBe(true);
   });
 });

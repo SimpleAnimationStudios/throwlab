@@ -1,6 +1,7 @@
 import { Camera, Gauge, Maximize, MoveHorizontal, ShieldCheck, Sun, Smartphone, Zap } from 'lucide-react';
 import { useState } from 'react';
-import { PHASE_META, PHASE_ORDER } from '../analysis/types';
+import { LANES, MOMENT_META, PHASE_META, PHASE_ORDER } from '../analysis/types';
+import { VOCAB_NOTE } from '../lib/glossary';
 import { Modal, Segmented, Logo } from './ui';
 
 type Tab = 'film' | 'phases' | 'keys' | 'about';
@@ -27,28 +28,40 @@ export function HelpPanel({ onClose, welcome }: { onClose: () => void; welcome?:
         )}
         {tab === 'phases' && (
           <div className="col">
-            {PHASE_ORDER.map((k) => (
-              <div key={k} className="row" style={{ alignItems: 'flex-start' }}>
-                <i className="dot" style={{ background: PHASE_META[k].color, marginTop: 6 }} />
-                <div><b>{PHASE_META[k].label}</b><div className="muted" style={{ fontSize: 13 }}>{PHASE_META[k].desc}</div></div>
+            <div className="note info" style={{ marginTop: 0 }}><Gauge size={16} /><span>{VOCAB_NOTE}</span></div>
+            {LANES.map((ln) => (
+              <div key={ln.key} className="col" style={{ gap: 8 }}>
+                <b style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '.07em', color: 'var(--text-3)' }}>{ln.label} lane</b>
+                {PHASE_ORDER.filter((k) => PHASE_META[k].lane === ln.key).map((k) => (
+                  <div key={k} className="row" style={{ alignItems: 'flex-start' }}>
+                    <i className="dot" style={{ background: PHASE_META[k].color, marginTop: 6 }} />
+                    <div className="grow"><b>{PHASE_META[k].label}</b><div className="muted" style={{ fontSize: 13 }}>{PHASE_META[k].desc}</div></div>
+                  </div>
+                ))}
+                {ln.key === 'arm' && (
+                  <div className="row" style={{ alignItems: 'flex-start' }}>
+                    <i className="diamond" style={{ background: MOMENT_META.upper90.color, marginTop: 6 }} />
+                    <div className="grow"><b>Upper 90 Position</b> <span className="faint">(moment)</span><div className="muted" style={{ fontSize: 13 }}>{MOMENT_META.upper90.desc}</div></div>
+                  </div>
+                )}
               </div>
             ))}
-            <div className="note info" style={{ marginTop: 6 }}><Gauge size={16} /><span>Phases are found from events: <b>release</b> = peak hand speed, <b>foot plant</b> = lead foot comes to rest after the stride, <b>max layback</b> = hand furthest back before acceleration.</span></div>
+            <div className="muted" style={{ fontSize: 13 }}><b style={{ color: 'var(--text)' }}>Marker lines:</b> Release (solid, the compare sync point), Front-Foot Plant (dashed), Max Layback (dotted). Tap any (i) on the timeline or open the <b>Glossary</b> (G) for cues, faults and detection limits.</div>
           </div>
         )}
         {tab === 'keys' && (
           <div className="shortcuts">
             {[
               ['Play / pause', 'Space'], ['Next / previous frame', '→ / ←'], ['Jump 10 frames', 'Shift + → / ←'], ['Slower / faster', '[ / ]'],
-              ['Jump to release', 'R'], ['Jump to phase 1–7', '1 … 7'], ['Toggle skeleton', 'S'], ['Toggle ball trail', 'B'],
-              ['Ball edit mode', 'E'], ['Start / end', 'Home / End'], ['Overlay mode (compare)', 'O'], ['Help', '?'],
+              ['Jump to release', 'R'], ['Jump to phase start', '1 … 7'], ['Toggle skeleton', 'S'], ['Toggle ball trail', 'B'], ['Toggle joint angles', 'A'], ['Video / motion only', 'V'],
+              ['Ball edit mode', 'E'], ['Start / end', 'Home / End'], ['Overlay mode (compare)', 'O'], ['Glossary', 'G'], ['Help', '?'],
             ].map(([a, b]) => <div key={a}><span>{a}</span><span className="kbd">{b}</span></div>)}
           </div>
         )}
         {tab === 'about' && (
           <div className="col muted" style={{ fontSize: 13.5 }}>
             <p style={{ margin: 0 }}><b style={{ color: 'var(--text)' }}>Pose:</b> Google MediaPipe Pose Landmarker runs in your browser (WebAssembly/WebGL) and finds 33 body landmarks on every frame.</p>
-            <p style={{ margin: 0 }}><b style={{ color: 'var(--text)' }}>Phases:</b> timing heuristics on hand, foot and trunk motion. Confidence badges show how clear each event was.</p>
+            <p style={{ margin: 0 }}><b style={{ color: 'var(--text)' }}>Phases:</b> timing heuristics on hand, elbow, foot, hip and shoulder motion, drawn in three overlapping lanes (Footwork, Body, Arm). Each phase has its own start and end and a confidence; low-confidence phases are faded and marked approx., and anything that can't be found is shown as "not detected" rather than guessed.</p>
             <p style={{ margin: 0 }}><b style={{ color: 'var(--text)' }}>Ball:</b> while held, the ball is estimated from the hand. After release a motion tracker follows it; tap the ball to correct or re-seed. Dashed path = interpolated or uncertain.</p>
             <p style={{ margin: 0 }}><b style={{ color: 'var(--text)' }}>Comparison:</b> clips are aligned on the release frame; ball paths are scaled by each thrower's torso length so camera distance doesn't matter.</p>
             <div className="note info"><ShieldCheck size={16} /><span>Private by design: videos and results are stored only in this browser (IndexedDB). Nothing is uploaded.</span></div>

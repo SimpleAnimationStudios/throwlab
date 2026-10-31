@@ -1,7 +1,8 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from 'react';
 import { SessionKind, SessionRecord } from './analysis/types';
 import { db } from './lib/db';
-import { createDemoRecords } from './lib/demoData';
+import { createDemoRecords, regenerateDemoRecord } from './lib/demoData';
+import { migrateRecord } from './analysis/migrate';
 import { loadSettings, saveSettings, Settings } from './lib/settings';
 
 export type Route =
@@ -46,7 +47,14 @@ interface Store {
   loadDemo: () => Promise<void>;
   helpOpen: boolean;
   setHelpOpen: (v: boolean) => void;
+  /** Term info popover / glossary drawer. */
+  term: TermRef | null;
+  openTerm: (t: TermRef | null) => void;
+  glossaryOpen: boolean;
+  setGlossaryOpen: (v: boolean) => void;
 }
+
+export interface TermRef { key: string; anchor?: { x: number; y: number; w: number; h: number } }
 
 const Ctx = createContext<Store>(null as unknown as Store);
 export const useStore = () => useContext(Ctx);
@@ -57,6 +65,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState(false);
   const [settings, setS] = useState<Settings>(loadSettings);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [term, openTerm] = useState<TermRef | null>(null);
+  const [glossaryOpen, setGlossaryOpen] = useState(false);
 
   useEffect(() => {
     const on = () => { setRoute(parseHash(location.hash)); window.scrollTo({ top: 0 }); };
@@ -66,7 +76,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      setSessions(await db.list());
+      const list = await db.list();
+      // One-time upgrade of v1 sessions (re-derive phases from stored landmarks) — persisted so it runs once.
+      const out = [];
+      for (const r of list) {
+        try {
+          const m = migrateRecord(r, regenerateDemoRecord);
+          if (m.changed) await db.put(m.record);
+          out.push(m.record);
+        } catch (e) {
+          console.warn('Migration failed for', r.id, e);
+          out.push(r);
+        }
+      }
+      setSessions(out);
     } finally {
       setLoaded(true);
     }
@@ -98,7 +121,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <Ctx.Provider value={{ route, go, sessions, loaded, refresh, save, remove, settings, setSettings, loadDemo, helpOpen, setHelpOpen }}>
+    <Ctx.Provider value={{ route, go, sessions, loaded, refresh, save, remove, settings, setSettings, loadDemo, helpOpen, setHelpOpen, term, openTerm, glossaryOpen, setGlossaryOpen }}>
       {children}
     </Ctx.Provider>
   );

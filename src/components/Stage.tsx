@@ -1,9 +1,10 @@
 import { forwardRef, ReactNode, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 import { nearestIndex } from '../analysis/signal';
-import { phaseAt } from '../analysis/phases';
+import { activePhases } from '../analysis/phases';
 import { Analysis, PHASE_META } from '../analysis/types';
 import { refToUserTransform, transformLandmarks, transformPath } from '../lib/align';
-import { containRect, drawAngles, drawBallTrail, drawDemoBackground, drawSkeleton } from '../lib/draw';
+import { EyeOff } from 'lucide-react';
+import { containRect, drawAngles, drawBallTrail, drawDemoBackground, drawMotionBackground, drawSkeleton, estimateGroundY } from '../lib/draw';
 import { Settings } from '../lib/settings';
 
 export interface StageHandle {
@@ -26,6 +27,12 @@ export interface StageProps {
   hud?: ReactNode;
   label?: ReactNode;
   maxHeight?: string;
+  /**
+   * Motion only: hide the video image (it stays mounted, playing and seeking in sync)
+   * and draw the overlays on a clean grid backdrop with thicker strokes.
+   * Ignored while editing the ball, since you need to see the ball to tap it.
+   */
+  motionOnly?: boolean;
 }
 
 export const Stage = forwardRef<StageHandle, StageProps>(function Stage(props, ref) {
@@ -44,6 +51,8 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage(props, r
   const ghostTf = useMemo(() => (props.ghost ? refToUserTransform(a, props.ghost.analysis) : null), [a, props.ghost]);
   const ghostPath = useMemo(() => (props.ghost && ghostTf ? transformPath(props.ghost.analysis.ball, ghostTf, a.events.release - props.ghost.analysis.events.release) : null), [props.ghost, ghostTf, a]);
   const aspect = Math.min(2.2, Math.max(0.75, a.width / a.height));
+  const groundY = useMemo(() => estimateGroundY(a.frames), [a]);
+  const motion = !!props.motionOnly && !props.editBall;
 
   // Keep the <video> element in sync with the external clock.
   useEffect(() => {
@@ -99,11 +108,14 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage(props, r
       const v = vRef.current;
       let t = Math.max(0, Math.min(a.durationMs, p.time));
       if (v && p.playing && !v.paused) t = v.currentTime * 1000 - frameMs * 0.4;
-      if (bgRef.current) {
+      const mo = !!p.motionOnly && !p.editBall;
+      if (bgRef.current && (mo || !url)) {
         const bctx = bgRef.current.getContext('2d')!;
         bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        drawDemoBackground(bctx, bw, bh);
+        if (mo) drawMotionBackground(bctx, bw, bh, r, groundY);
+        else drawDemoBackground(bctx, bw, bh);
       }
+      const sc = mo ? 1.6 : 1;
       const i = nearestIndex(times, t);
       const lm = a.frames[i]?.lm;
       if (p.ghost && ghostTf) {
@@ -111,14 +123,14 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage(props, r
         const tg = g.events.release + (t - a.events.release);
         const gi = nearestIndex(g.frames.map((f) => f.t), tg);
         const glm = g.frames[gi]?.lm;
-        if (glm && tg >= g.frames[0].t - frameMs && tg <= g.durationMs) drawSkeleton(ctx, transformLandmarks(glm, ghostTf), r, { color: p.ghost.color, alpha: 0.75, joints: false });
-        if (ghostPath && p.overlays.ball) drawBallTrail(ctx, ghostPath, t, r, { color: p.ghost.color, ghost: true });
+        if (glm && tg >= g.frames[0].t - frameMs && tg <= g.durationMs) drawSkeleton(ctx, transformLandmarks(glm, ghostTf), r, mo ? { color: p.ghost.color, alpha: 0.9, joints: false, dash: [2.2, 1.6], scale: 1.25 } : { color: p.ghost.color, alpha: 0.75, joints: false });
+        if (ghostPath && p.overlays.ball) drawBallTrail(ctx, ghostPath, t, r, { color: p.ghost.color, ghost: true, scale: sc });
       }
       if (lm && (p.overlays.skeleton || isDemo)) {
-        drawSkeleton(ctx, lm, r, { color: isDemo ? '#e9eef5' : 'rgba(233,238,245,0.9)', armColor: p.accent ?? '#3de0ff', hand: a.handedness });
+        drawSkeleton(ctx, lm, r, { color: isDemo || mo ? '#eef3f9' : 'rgba(233,238,245,0.9)', armColor: p.accent ?? '#3de0ff', hand: a.handedness, scale: sc });
       }
-      if (lm && p.overlays.angles) drawAngles(ctx, lm, r, a.handedness, a.width / a.height);
-      if (p.overlays.ball) drawBallTrail(ctx, a.ball, t, r, { color: p.trailColor ?? '#c8ff3d', ghost: true });
+      if (lm && p.overlays.angles) drawAngles(ctx, lm, r, a.handedness, a.width / a.height, mo ? 1.25 : 1);
+      if (p.overlays.ball) drawBallTrail(ctx, a.ball, t, r, { color: p.trailColor ?? '#c8ff3d', ghost: true, scale: sc });
       if (p.editBall) {
         ctx.strokeStyle = 'rgba(200,255,61,0.6)'; ctx.setLineDash([6, 6]); ctx.lineWidth = 1.5;
         ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2); ctx.setLineDash([]);
@@ -126,18 +138,23 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage(props, r
       // Phase chip is rendered via DOM below; update its text without React re-render cost.
       const chip = wrap.querySelector<HTMLElement>('[data-phase-chip]');
       if (chip && p.overlays.phaseLabel) {
-        const ph = phaseAt(a.phases, t);
-        const label = ph ? PHASE_META[ph.key].label : t < a.phases[0].start ? '—' : 'After follow-through';
+        const act = activePhases(a.phases, t);
+        const u = a.moments?.find((m) => m.key === 'upper90');
+        const atU90 = u && Math.abs(t - u.t) <= frameMs * 1.5;
+        const names = act.map((ph) => PHASE_META[ph.key].short);
+        if (atU90) names.push('Upper 90');
+        const label = names.length ? names.join(' · ') : t >= a.events.release ? 'After release' : '—';
         if (chip.dataset.v !== label) {
           chip.dataset.v = label;
-          chip.innerHTML = `<span class="dot" style="background:${ph ? PHASE_META[ph.key].color : '#6c7a8e'}"></span>${label}`;
+          const dots = act.map((ph) => `<span class="dot" style="background:${PHASE_META[ph.key].color}"></span>`).join('');
+          chip.innerHTML = `${dots || '<span class="dot" style="background:#6c7a8e"></span>'}${label}`;
         }
         chip.style.display = '';
       } else if (chip) chip.style.display = 'none';
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [a, times, ghostTf, ghostPath, isDemo, frameMs]);
+  }, [a, times, ghostTf, ghostPath, isDemo, frameMs, url, groundY]);
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (!props.editBall || !props.onTap || !wrapRef.current) return;
@@ -152,21 +169,32 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage(props, r
   return (
     <div
       ref={wrapRef}
-      className={`stage ${props.editBall ? 'editing' : ''}`}
+      className={`stage ${props.editBall ? 'editing' : ''} ${motion ? 'motion-only' : ''}`}
+      data-motion-only={motion ? 'true' : 'false'}
       style={{ aspectRatio: String(aspect), maxHeight: props.maxHeight }}
       onPointerDown={onPointerDown}
     >
-      {url ? (
-        <video ref={vRef} src={url} muted playsInline preload="auto" style={{ position: 'absolute', inset: 0 }} />
-      ) : (
-        <canvas ref={bgRef} className="bg" style={{ position: 'absolute', inset: 0 }} />
+      {url && (
+        // In motion-only mode the video is only made transparent: it stays mounted so it keeps
+        // playing/seeking and remains the clock's time source while playing.
+        <video ref={vRef} src={url} muted playsInline preload="auto" aria-hidden={motion || undefined}
+          className={motion ? 'video-hidden' : undefined} style={{ position: 'absolute', inset: 0 }} />
       )}
+      <canvas ref={bgRef} className="bg" style={{ position: 'absolute', inset: 0, display: motion || !url ? 'block' : 'none' }} />
       <canvas ref={ovRef} className="ov" />
       <div className="stage-hud">
         <span className="hud-chip" data-phase-chip />
         {props.hud}
       </div>
       {props.label && <div className="stage-hud right">{props.label}</div>}
+      {motion && (
+        <div className="stage-hud bottom">
+          <span className="hud-chip motion-chip"><EyeOff size={13} />Motion only</span>
+          {!props.overlays.skeleton && !props.overlays.ball && !props.overlays.angles && !props.ghost && !isDemo && (
+            <span className="hud-chip">All overlays are off — turn on Skeleton, Ball or Angles</span>
+          )}
+        </div>
+      )}
       {isDemo && <div className="demo-ribbon"><span className="badge demo">DEMO DATA · synthetic</span></div>}
     </div>
   );

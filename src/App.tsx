@@ -1,4 +1,5 @@
-import { Camera, GitCompareArrows, HelpCircle, LayoutGrid, Plus } from 'lucide-react';
+import { BookOpen, Camera, GitCompareArrows, HelpCircle, LayoutGrid, Plus } from 'lucide-react';
+import { GlossaryDrawer, TermPopover } from './components/Glossary';
 import { useEffect } from 'react';
 import { HelpPanel } from './components/HelpPanel';
 import { Logo, ToastProvider } from './components/ui';
@@ -20,7 +21,7 @@ export function App() {
 }
 
 function Shell() {
-  const { route, go, settings, setSettings, helpOpen, setHelpOpen } = useStore();
+  const { route, go, settings, setSettings, helpOpen, setHelpOpen, setGlossaryOpen } = useStore();
   const welcome = !settings.onboarded;
 
   useEffect(() => {
@@ -28,10 +29,11 @@ function Shell() {
       const el = e.target as HTMLElement;
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
       if (e.key === '?') setHelpOpen(true);
+      if (e.key === 'g' || e.key === 'G') setGlossaryOpen(true);
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
-  }, [setHelpOpen]);
+  }, [setHelpOpen, setGlossaryOpen]);
 
   const nav = [
     { key: 'library', label: 'Library', icon: <LayoutGrid size={16} />, on: () => go({ name: 'library' }), active: route.name === 'library' || route.name === 'session' },
@@ -50,6 +52,7 @@ function Shell() {
           {nav.map((n) => <button key={n.key} className={n.active ? 'active' : ''} onClick={n.on}>{n.icon}{n.label}</button>)}
         </nav>
         <div className="header-spacer" />
+        <button className="btn ghost sm" onClick={() => setGlossaryOpen(true)} title="Glossary of phases and events (G)" aria-label="Glossary"><BookOpen size={16} /><span className="hide-mobile">Glossary</span></button>
         <button className="btn ghost icon" onClick={() => setHelpOpen(true)} title="Help & filming tips (?)" aria-label="Help"><HelpCircle size={18} /></button>
         <button className="btn primary sm hide-mobile" onClick={() => go({ name: 'capture' })}><Plus size={15} />New throw</button>
       </header>
@@ -66,6 +69,8 @@ function Shell() {
         <button className={nav[2].active ? 'active' : ''} onClick={nav[2].on}><GitCompareArrows size={20} />Compare</button>
         <button onClick={() => setHelpOpen(true)}><HelpCircle size={20} />Help</button>
       </nav>
+      <TermPopover />
+      <GlossaryDrawer />
       {(helpOpen || welcome) && <HelpPanel welcome={welcome && !helpOpen} onClose={() => { setHelpOpen(false); if (welcome) setSettings({ onboarded: true }); }} />}
     </div>
   );

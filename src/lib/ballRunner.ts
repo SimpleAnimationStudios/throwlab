@@ -23,7 +23,7 @@ export async function extractFrames(video: HTMLVideoElement, times: number[], fp
 }
 
 /**
- * Track the ball through the throwing motion (hands break → release) and measure when it leaves the hand.
+ * Track the ball through the throwing motion (ball in hands → release) and measure when it leaves the hand.
  * With a ball colour (learnt from a tap: `seed`, or stored in the analysis) the hand-anchored colour tracker
  * refines the in-hand path and measures ball–hand separation. Without a colour only the legacy motion tracker
  * runs after the wrist-speed release, and its separation is never trusted for the release (confidence capped).
@@ -33,7 +33,7 @@ export async function runBallTracking(video: HTMLVideoElement, a: Analysis, seed
   const ts = a.frames.map((f) => f.t);
   const dtMs = 1000 / a.fps;
   const wristT = a.releaseInfo?.wristT ?? a.events.release;
-  const pathStart = Math.max(a.ballPathStart ?? pathStartTime(a.events), wristT - 1500);
+  const pathStart = Math.max(a.ballPathStart ?? pathStartTime(a.events), wristT - 10000);
   const si = Math.max(0, nearestIndex(ts, pathStart) - 1);
   const ri = nearestIndex(ts, wristT);
   const ei = Math.min(ts.length - 1, ri + Math.ceil((0.5 * 1000) / dtMs));

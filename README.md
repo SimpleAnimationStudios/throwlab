@@ -44,6 +44,7 @@ node scripts/realvideo.mjs <video> [session|reference] "<name>" <shotPrefix>   #
    * The video has skeleton, ball-trail, joint-angle and phase overlays, each toggled with its own button (Skeleton / Ball / Angles).
    * **Motion only:** turn the **Video** button off (or press **V**) to hide the video image and watch just the skeleton, ball and angles play on a clean dark grid. The video keeps playing and seeking underneath, so everything stays in sync and aligned to the original frame; strokes are drawn thicker and angle arcs are added for readability. Turn Video back on to see the footage again. The choice is remembered (localStorage). While *Edit ball* is on, the video is always shown so you can tap the ball.
    * Transport supports 0.1×–2× speed, frame stepping and loop.
+   * The ball path starts with the ball in the QB's hands (set / carry / step-up) and ends exactly at release; hands break is a marker on it. In the Ball path tab choose *Path starts at: Ball in hands / Hands break*, or use *Mark path start here* and *Mark release here*.
    * The Phases / Ball path / Metrics tabs give the numbers. *Edit ball* lets you tap the ball on frames and re-track from that tap.
 4. **Compare**:
    * Pick an athlete clip and a reference, or swap them. Star a reference to make it the default.

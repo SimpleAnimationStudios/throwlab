@@ -71,6 +71,13 @@ Hip–shoulder separation, Hip Drive, Shoulder Rotation and the kinematic sequen
 
 `src/analysis/migrate.ts` upgrades stored v1 sessions (old keys set/load/stride/rotation/acceleration/release/follow) the first time the library loads (`store.refresh`). Phases are **re-derived from the stored landmarks** with the stored handedness; ball keyframes, the auto track and ball colour are kept. Demo records are regenerated. A v1 analysis without landmarks is dropped so the UI offers "Analyze now". The upgraded record is written back to IndexedDB, so it runs once.
 
+## Ball path start (v6, `ANALYSIS_VERSION = 4`)
+
+* **Default start = "Ball in hands"** (`pathStartInfo`): the earliest reliable of (a) the start of the continuous two-hand hold that leads into hands break (`twoHandHold`: both wrists visible, ≤ 0.6 torso apart, between upper chest and belt height — the QB ball carriage at the chest/throwing-side pec, both hands on the ball, through the drop / step-up), (b) the start of the whole-body motion phase, and (c) if no two-hand hold is seen (one-handed carry, hands hidden), a pre-throw window of 1.5 s before hands break (`PRE_THROW_MS`). Clamped to the first frame with a pose and never after hands break.
+* During the carry the in-hand estimate is the two-hand midpoint (source `hand`, i.e. estimated), with the same hip-relative motion compensation and smoothing; pixel detections from the hand-anchored colour tracker (gating, distractor rejection) replace it where confident. The tracker in the browser now reads frames up to 10 s before release (was 1.5 s).
+* **Hands break is a marker** on the path (dashed yellow ring on the trail), not the start. The path-length metric is still measured hands break → release so comparisons keep their meaning.
+* Ball path tab: **Path starts at: Ball in hands (default) / Hands break** (v3 behaviour) and **Mark path start here** / *Auto start*. Stored per session as `pathStartMode`, `pathStartOverride`; derived `ballPathStartInfo` (start time, source, hands-break time). JSON file schema stays 3 (new fields are optional); v3 analyses are migrated to v4 on load and their path re-derived. The end rule (exactly at release) is unchanged.
+
 ## Ball path (v5, `ANALYSIS_VERSION = 3`, `src/analysis/ballPath.ts`)
 
 **Definition.** The ball path is the throwing motion only: it starts at **Hands Break** (fallback: backstroke start, then max(motion start, release − 700 ms)) and ends **exactly at release** (an interpolated end point is added at the release time). Pre-throw movement (drop-back, step-up, shuffles) and post-release flight are not part of the path. This trimmed path is used everywhere: the stored `ballTrack`, the video overlay, the path plot, compare metrics, PNG/JSON exports and saved JSON.

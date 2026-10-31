@@ -79,7 +79,7 @@ export function computeBallMetrics(ball: BallPoint[], ctx: MetricContext): BallM
 
 export function metricContext(a: Analysis): MetricContext {
   return {
-    frames: a.frames, release: a.events.release, motionStart: a.events.motionStart,
+    frames: a.frames, release: a.events.release, motionStart: a.ballPathStartInfo?.handsBreakT ?? a.events.handsBreak ?? a.events.motionStart, // path length measured hands break → release
     torsoLen: a.torsoLen, aspect: a.width / a.height, throwDir: a.throwDir,
   };
 }

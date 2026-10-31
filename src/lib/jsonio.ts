@@ -129,6 +129,8 @@ function parseAnalysis(raw: unknown, where: string): Analysis {
     ballFlight: parseBall(raw.ballFlight, `${where}: ballFlight`),
     ballPathStart: fin(raw.ballPathStart) ? raw.ballPathStart : undefined,
     releaseOverride: fin(raw.releaseOverride) ? raw.releaseOverride : null,
+    pathStartMode: raw.pathStartMode === 'handsBreak' ? 'handsBreak' : 'ballInHands',
+    pathStartOverride: fin(raw.pathStartOverride) ? raw.pathStartOverride : null,
     ballSeparation: isObj(raw.ballSeparation) && fin(raw.ballSeparation.t) && fin(raw.ballSeparation.conf)
       ? { t: raw.ballSeparation.t, conf: Math.max(0, Math.min(1, raw.ballSeparation.conf)) } : null,
     releaseInfo: isObj(raw.releaseInfo) && fin(raw.releaseInfo.wristT) && fin(raw.releaseInfo.t)
@@ -196,7 +198,7 @@ export function parseThrowLabJSON(text: string, byteSize = text.length): ParsedF
       if (m.dropped || !m.record.analysis) throw new ImportError(`“${rec.name}” uses an old analysis format that can’t be upgraded.`);
       warnings.push(ver < 2
         ? `“${rec.name}” was saved with the old phase model and was upgraded (phases re-detected from landmarks).`
-        : `“${rec.name}” was upgraded: its ball path was re-trimmed to end at release.`);
+        : `“${rec.name}” was upgraded: its ball path was re-derived (starts with the ball in the hands, ends at release).`);
       return m.record;
     }
     // Current version: recompute the trimmed path from the stored inputs (validated above) so it is always consistent.

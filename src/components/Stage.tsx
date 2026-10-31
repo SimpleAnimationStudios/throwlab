@@ -134,6 +134,13 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage(props, r
       }
       if (lm && p.overlays.angles) drawAngles(ctx, lm, r, a.handedness, a.width / a.height, mo ? 1.25 : 1);
       if (p.overlays.ball) drawBallTrail(ctx, a.ball, t, r, { color: p.trailColor ?? '#c8ff3d', ghost: true, scale: sc });
+      // Hands-break marker on the path (v4: a marker, not the start).
+      const hbT = a.ballPathStartInfo?.handsBreakT;
+      if (p.overlays.ball && hbT != null && t >= hbT && a.ball.length && a.ball[0].t < hbT - 1) {
+        const hp = a.ball.reduce((b, q) => (Math.abs(q.t - hbT) < Math.abs(b.t - hbT) ? q : b));
+        ctx.save(); ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 2 * sc; ctx.setLineDash([3, 2]);
+        ctx.beginPath(); ctx.arc(r.x + hp.x * r.w, r.y + hp.y * r.h, 7 * sc, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+      }
       if (p.overlays.ball && p.showFlight && a.ballFlight && a.ballFlight.length > 1) {
         const last = a.ball[a.ball.length - 1];
         const fl = last ? [{ ...last, source: 'interp' as const }, ...a.ballFlight] : a.ballFlight;

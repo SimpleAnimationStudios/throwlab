@@ -1,0 +1,43 @@
+// v6: path start (ball in hands) toggle + step-up demo screenshots. Usage: npx serve dist -l 4173 & node scripts/screens-v6.mjs
+import { chromium } from 'playwright';
+import { rmSync } from 'node:fs';
+const BASE = process.env.BASE || 'http://localhost:4173/';
+const OUT = 'screenshots/';
+const errors = [], fails = [];
+const check = (ok, msg) => { console.log(ok ? 'PASS' : 'FAIL', msg); if (!ok) fails.push(msg); };
+rmSync('/tmp/tl-v6', { recursive: true, force: true });
+const ctx = await chromium.launchPersistentContext('/tmp/tl-v6', { executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: true, viewport: { width: 1440, height: 900 },
+  args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
+await ctx.addInitScript(() => { if (!localStorage.getItem('throwlab.settings.v1')) localStorage.setItem('throwlab.settings.v1', JSON.stringify({ onboarded: true })); });
+const page = ctx.pages()[0] ?? await ctx.newPage();
+page.on('pageerror', (e) => errors.push('PAGEERROR ' + e.message));
+page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
+const shot = async (n) => { await page.waitForTimeout(600); await page.screenshot({ path: OUT + n + '.png' }); console.log('shot', n); };
+await page.goto(BASE + '#/');
+await page.getByRole('button', { name: /Try demo data/ }).click();
+await page.waitForTimeout(800);
+await shot('v6-library');
+await page.goto(BASE + '#/session/demo-stepup');
+await page.waitForTimeout(1000);
+await shot('v6-stepup-session');
+await page.getByRole('button', { name: /^Ball path$/ }).click();
+await page.waitForTimeout(400);
+const ri = page.locator('[data-testid=release-info]');
+check(await ri.count() > 0, 'release info row visible');
+if (await ri.count()) console.log('release-info:', (await ri.first().innerText()).replace(/\s+/g, ' '));
+await shot('v6-stepup-ballpath');
+const psm = page.locator('[data-testid=path-start-mode]');
+check(await psm.count() > 0, 'path start toggle visible');
+if (await psm.count()) console.log('path-start:', (await psm.first().innerText()).replace(/\s+/g, ' '));
+await page.getByRole('button', { name: /^Hands break$/ }).click(); await shot('v6-stepup-start-handsbreak');
+await page.getByRole('button', { name: /^Ball in hands$/ }).click();
+await page.keyboard.press('Home').catch(() => {});
+const cb = page.getByLabel(/post-release/i);
+check(await cb.count() > 0 && !(await cb.first().isChecked()), 'post-release flight off by default');
+if (await cb.count()) { await cb.first().check(); await shot('v6-stepup-postrelease-on'); await cb.first().uncheck(); }
+check(await page.locator('[data-testid=release-edit]').count() === 0, 'Mark release hidden for demo (no video)');
+await page.goto(BASE + '#/compare/demo-stepup/demo-reference');
+await page.waitForTimeout(1000);
+await shot('v6-stepup-compare');
+console.log('errors', errors); await ctx.close();
+if (fails.length || errors.length) process.exit(1);

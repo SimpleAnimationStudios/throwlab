@@ -198,7 +198,7 @@ export function generateDemoThrow(p: DemoParams): DemoClip {
   const ball: BallPoint[] = [];
   let relPt: { x: number; y: number } | null = null;
   for (const f of frames) {
-    if (f.t < e0 * 1000 || f.t > releaseMs + 1e-6) continue;
+    if (f.t > releaseMs + 1e-6) continue; // in the hands from the first frame (set / carry / step-up)
     const hb = handBallPoint(f.lm, 'right');
     if (hb) { ball.push({ t: f.t, x: hb.x, y: hb.y, conf: 0.99, source: 'synthetic' }); relPt = hb; }
   }

@@ -1,5 +1,10 @@
 /**
- * Throwing-motion ball path (v3, "release cut-off").
+ * Ball path (v4: "ball in hands → release"; v3 started at hands break).
+ *
+ * v4 change: by default the path STARTS when the ball is first reliably held in the hands (two-hand carry at the
+ * chest) or at the start of the whole-body motion phase, whichever is earlier — so the set position, the drop /
+ * stepping up in the pocket and the load are included (motion-compensated). Hands break is a marker on the path.
+ * The paragraph below describes v3 for history; the END rule is unchanged.
  *
  * Definition used everywhere in the app (see ARCHITECTURE.md → "Ball path"):
  *   • The ball path STARTS at Hands Break (fallbacks: Backstroke start, then release − 700 ms).
@@ -45,10 +50,89 @@ export function bodyAnchor(lm: Landmark[] | null): Pt | null {
   return null;
 }
 
-/** Start of the throwing-motion ball path. */
-export function pathStartTime(ev: { handsBreak: number | null; release: number; motionStart: number }, backstrokeStart?: number | null): number {
+/** Hands-break time used as a marker on the path (fallbacks: Backstroke start, then release − 700 ms). */
+export function handsBreakTime(ev: { handsBreak: number | null; release: number; motionStart: number }, backstrokeStart?: number | null): number {
   const s = ev.handsBreak ?? backstrokeStart ?? Math.max(ev.motionStart, ev.release - 700);
   return Math.min(s, ev.release);
+}
+/** @deprecated v3 definition (path starts at hands break). Kept for the "Hands break" start mode. */
+export const pathStartTime = handsBreakTime;
+
+/** Pre-throw window used when no two-hand hold is detected (ms before hands break). */
+export const PRE_THROW_MS = 1500;
+
+export type PathStartMode = 'ballInHands' | 'handsBreak';
+export type PathStartSource = 'ball-in-hands' | 'motion-start' | 'first-pose' | 'hands-break' | 'pre-throw' | 'manual';
+export interface PathStartInfo { t: number; source: PathStartSource; handsBreakT: number; holdT: number | null }
+
+/**
+ * Two-hand ball hold (QB "ball carriage"): ball at chest height near the throwing-side pec, both hands on it,
+ * from the set/ready position through the drop / step-up until the hands break. Detected when both wrists are
+ * visible, within ~0.6 torso of each other and between upper chest and belt height. Returns the ball estimate
+ * (between the throwing-hand ball point and the lead wrist) or null.
+ * `aspect` = video width / height (landmarks are normalized per axis).
+ */
+export function twoHandHold(lm: Landmark[] | null, hand: Handedness, torsoLen: number, aspect: number): (Pt & { conf: number }) | null {
+  if (!lm || !(torsoLen > 0)) return null;
+  const tw = lm[hand === 'right' ? LM.rWrist : LM.lWrist], gw = lm[hand === 'right' ? LM.lWrist : LM.rWrist];
+  if (!tw || !gw || tw.v < 0.3 || gw.v < 0.3) return null;
+  const sh = [lm[LM.lShoulder], lm[LM.rShoulder]], hp = [lm[LM.lHip], lm[LM.rHip]];
+  if (sh.some((l) => !l || l.v < 0.3)) return null;
+  const shY = (sh[0].y + sh[1].y) / 2;
+  const hipY = hp.every((l) => l && l.v > 0.3) ? (hp[0].y + hp[1].y) / 2 : shY + torsoLen;
+  const d = Math.hypot((tw.x - gw.x) * aspect, tw.y - gw.y);
+  if (d > 0.6 * torsoLen) return null;
+  const my = (tw.y + gw.y) / 2;
+  if (my < shY - 0.3 * torsoLen || my > hipY + 0.1 * torsoLen) return null;
+  const tb = handBallPoint(lm, hand);
+  const tx = tb ? tb.x : tw.x, ty = tb ? tb.y : tw.y;
+  const conf = Math.min(tw.v, gw.v) * 0.8 * (1 - 0.4 * (d / (0.6 * torsoLen)));
+  return { x: (tx + gw.x) / 2, y: (ty + gw.y) / 2, conf };
+}
+
+/**
+ * Earliest time of the continuous two-hand hold that leads into `beforeT` (hands break). Short gaps
+ * (≤ `maxGap` frames of missed landmarks) are bridged; returns null when the ball is not seen held near beforeT.
+ */
+export function ballHoldStart(frames: PoseFrame[], hand: Handedness, torsoLen: number, aspect: number, beforeT: number, maxGap = 4): number | null {
+  let i = frames.length - 1;
+  while (i >= 0 && frames[i].t > beforeT + 0.5) i--;
+  let earliest: number | null = null, gap = 0;
+  for (; i >= 0; i--) {
+    const held = twoHandHold(frames[i].lm, hand, torsoLen, aspect);
+    if (held) { earliest = frames[i].t; gap = 0; continue; }
+    if (earliest == null) { if (beforeT - frames[i].t > 400) break; continue; } // must be held within 400 ms of hands break
+    if (++gap > maxGap) break;
+  }
+  return earliest;
+}
+
+/**
+ * Start of the ball path (v4). Default "Ball in hands": the earliest reliable of (a) the start of the continuous
+ * two-hand hold leading into hands break and (b) the start of the whole-body motion phase — clamped to the first
+ * frame with a pose and never after hands break. So the path covers the set position, the drop / step-up and the
+ * load. "Hands break" mode reproduces the v3 definition. A manual "Mark path start" always wins.
+ */
+export function pathStartInfo(
+  frames: PoseFrame[],
+  ev: { handsBreak: number | null; release: number; motionStart: number },
+  o: { hand: Handedness; torsoLen: number; aspect: number; backstrokeStart?: number | null; mode?: PathStartMode; override?: number | null },
+): PathStartInfo {
+  const hb = handsBreakTime(ev, o.backstrokeStart);
+  const firstPose = frames.find((f) => f.lm)?.t ?? 0;
+  if (o.override != null && Number.isFinite(o.override)) return { t: clamp(o.override, firstPose, ev.release), source: 'manual', handsBreakT: hb, holdT: null };
+  if (o.mode === 'handsBreak') return { t: hb, source: 'hands-break', handsBreakT: hb, holdT: null };
+  const holdT = ballHoldStart(frames, o.hand, o.torsoLen, o.aspect, hb);
+  const cands: { t: number; s: PathStartSource }[] = [];
+  if (holdT != null) cands.push({ t: holdT, s: 'ball-in-hands' });
+  if (Number.isFinite(ev.motionStart) && ev.motionStart <= hb) cands.push({ t: ev.motionStart, s: 'motion-start' });
+  // No two-hand carry seen (e.g. one-handed carry, hands hidden): still include the pre-throw carry — up to
+  // PRE_THROW_MS before hands break, in-hand estimate from the throwing hand.
+  if (holdT == null) cands.push({ t: hb - PRE_THROW_MS, s: 'pre-throw' });
+  if (!cands.length) return { t: hb, source: 'hands-break', handsBreakT: hb, holdT };
+  const best = cands.reduce((a, b) => (b.t < a.t ? b : a));
+  if (best.t <= firstPose) return { t: firstPose, source: best.s === 'ball-in-hands' || best.s === 'pre-throw' ? best.s : 'first-pose', handsBreakT: hb, holdT };
+  return { t: Math.min(best.t, hb), source: best.s, handsBreakT: hb, holdT };
 }
 
 function smooth3(v: number[]): number[] {
@@ -60,11 +144,12 @@ function smooth3(v: number[]): number[] {
  * the ball offset from the body anchor is smoothed (removes landmark jitter), the anchor track is smoothed
  * separately, and the two are added back — so a QB stepping forward does not smear the path.
  */
-export function handPathCompensated(frames: PoseFrame[], hand: Handedness, fromT: number, toT: number): BallPoint[] {
+export function handPathCompensated(frames: PoseFrame[], hand: Handedness, fromT: number, toT: number, hold?: { torsoLen: number; aspect: number; untilT: number }): BallPoint[] {
   const raw: { t: number; p: Pt; a: Pt | null; conf: number }[] = [];
   for (const f of frames) {
     if (f.t < fromT - 0.5 || f.t > toT + 0.5) continue;
-    const p = handBallPoint(f.lm, hand);
+    // Before hands break, a two-hand carry gives the better estimate (ball between the hands at the chest).
+    const p = (hold && f.t <= hold.untilT + 0.5 ? twoHandHold(f.lm, hand, hold.torsoLen, hold.aspect) : null) ?? handBallPoint(f.lm, hand);
     if (p) raw.push({ t: f.t, p, a: bodyAnchor(f.lm), conf: p.conf });
   }
   if (raw.length < 3 || raw.some((r) => !r.a)) {

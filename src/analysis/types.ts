@@ -1,5 +1,5 @@
 /** Core data model shared by the analysis modules and the UI. All times are in milliseconds. */
-import type { ReleaseInfo } from './ballPath';
+import type { PathStartInfo, PathStartMode, ReleaseInfo } from './ballPath';
 
 /** A single pose landmark in normalized image coordinates (0..1), MediaPipe convention. */
 export interface Landmark {
@@ -119,7 +119,7 @@ export interface BallMetrics {
   flightConfidence: number;
   /** Number of stored post-release points (hidden unless "Show post-release flight" is on). */
   flightPoints: number;
-  /** Number of points in the throwing-motion path (hands break → release). */
+  /** Number of points in the throwing-motion path (path start → release). */
   pathPoints?: number;
   /** Mean confidence of the path points. */
   pathConfidence?: number;
@@ -139,7 +139,7 @@ export interface Analysis {
   /** Detected moments (Upper 90 Position). Absent when not detected. */
   moments: Moment[];
   /**
-   * Final ball path through the throwing motion: starts at Hands Break, ends EXACTLY at release (v3).
+   * Final ball path: starts when the ball is in the hands (v4 default; Hands Break in v3), ends EXACTLY at release.
    * Hand estimate (motion-compensated) + pixel-refined detections + manual keyframes + interpolation.
    */
   ball: BallPoint[];
@@ -155,6 +155,12 @@ export interface Analysis {
   releaseInfo?: ReleaseInfo;
   /** Researcher's manual "Mark release" (ms); wins over automatic release. */
   releaseOverride?: number | null;
+  /** v4: where the ball path starts. Default 'ballInHands' (set / carry, before any step-up); 'handsBreak' = v3. */
+  pathStartMode?: PathStartMode;
+  /** Researcher's manual "Mark path start" (ms); wins over the automatic start. */
+  pathStartOverride?: number | null;
+  /** How the path start was chosen (derived; recomputed on load). */
+  ballPathStartInfo?: PathStartInfo;
   /** User-placed keyframes. */
   ballManual: BallPoint[];
   /** Optional ball colour sampled from a user tap. */
@@ -197,9 +203,10 @@ export interface SessionRecord {
 
 /**
  * v1 = old 7-phase sequential model (set/load/stride/...); v2 = 3-lane overlapping model;
+ * v4 = ball path starts with the ball in the hands (set / carry / step-up), hands break is a marker; start mode + override.
  * v3 = ball path trimmed to hands break → release, reconciled release (releaseInfo), post-release kept in ballFlight.
  */
-export const ANALYSIS_VERSION = 3;
+export const ANALYSIS_VERSION = 4;
 
 /** MediaPipe Pose landmark indices used by the analysis. */
 export const LM = {

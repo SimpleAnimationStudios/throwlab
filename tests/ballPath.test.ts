@@ -9,7 +9,7 @@ import { RGBAFrame, handBallPoint } from '../src/analysis/ballTrack';
 import { DEMO_STEPUP, DEMO_ATHLETE, generateDemoThrow } from '../src/analysis/demo';
 import { migrateAnalysis } from '../src/analysis/migrate';
 import { nearestIndex } from '../src/analysis/signal';
-import { Analysis, BallPoint, LM, PoseFrame } from '../src/analysis/types';
+import { ANALYSIS_VERSION, Analysis, BallPoint, LM, PoseFrame } from '../src/analysis/types';
 import { buildLibraryFile, parseThrowLabJSON } from '../src/lib/jsonio';
 
 function rng(seed: number) { let s = seed; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32); }
@@ -112,9 +112,12 @@ describe('step-up throw (stationary camera, QB walks ~2 torso lengths forward ca
     expect(Math.abs(a.events.release - truthRel)).toBeLessThanOrEqual(s.dt + 1);
   });
 
-  it('final path starts at hands break, stays on the ball and ends at release (no post-release points)', () => {
+  it('final path starts with the ball in the hands (before the step-up and hands break), stays on the ball and ends at release', () => {
     const b = a.ball;
-    expect(b[0].t).toBeGreaterThanOrEqual(a.events.handsBreak! - 0.5);
+    // v4: the step-up starts at t=0 (first frame) and hands break is ~950 ms later; the path must start before both.
+    expect(b[0].t).toBeLessThanOrEqual(s.pose[2].t);
+    expect(b[0].t).toBeLessThan(a.events.handsBreak! - 500);
+    expect(['ball-in-hands', 'motion-start', 'first-pose', 'pre-throw']).toContain(a.ballPathStartInfo!.source);
     expect(b[b.length - 1].t).toBeCloseTo(a.events.release, 6);
     expect(b.every((p) => p.t <= a.events.release + 1e-6)).toBe(true);
     expect(Math.abs(b[b.length - 1].t - truthRel)).toBeLessThanOrEqual(s.dt + 1);
@@ -219,7 +222,7 @@ describe('old-session migration (v2 → v3 re-trim)', () => {
     const old: any = { ...cur, version: 2, ball: [...c.ball.filter((p) => p.t <= cur.events.release), ...flight], ballAuto: flight, releaseInfo: undefined, ballFlight: undefined, ballPathStart: undefined };
     delete old.releaseInfo; delete old.ballSeparation; delete old.releaseOverride;
     const m = migrateAnalysis(old as Analysis)!;
-    expect(m.version).toBe(3);
+    expect(m.version).toBe(ANALYSIS_VERSION);
     expect(m.events.release).toBe(cur.events.release);
     expect(m.phases).toEqual(cur.phases);
     expect(m.ball[m.ball.length - 1].t).toBeCloseTo(cur.events.release, 6);
@@ -235,9 +238,9 @@ describe('old-session migration (v2 → v3 re-trim)', () => {
     const file = buildLibraryFile([{ id: 'o', name: 'Old v2', kind: 'session', createdAt: 0, analysis: old }]);
     const out = parseThrowLabJSON(JSON.stringify(file));
     const a = out.sessions[0].analysis!;
-    expect(a.version).toBe(3);
+    expect(a.version).toBe(ANALYSIS_VERSION);
     expect(a.ball[a.ball.length - 1].t).toBeCloseTo(a.events.release, 6);
-    expect(out.warnings.join(' ')).toMatch(/re-trimmed/);
+    expect(out.warnings.join(' ')).toMatch(/re-derived/);
   });
 });
 
@@ -252,5 +255,84 @@ describe('JSON round trip (v3 fields)', () => {
     expect(back).toEqual(JSON.parse(JSON.stringify(a)));
     expect(back.releaseInfo!.source).toBe('manual');
     expect(back.ball[back.ball.length - 1].t).toBe(mark);
+  });
+});
+
+describe('v4 path start: ball in hands → release', () => {
+  const s = scene();
+  const { a } = analyse(s);
+  const tt = s.pose.map((f) => f.t);
+  const truthRel = s.clip.truth.release;
+
+  it('path covers the whole step-up with the ball in the hands; hands break is a marker inside the path', () => {
+    const hip = (k: number) => (s.pose[k].lm![LM.lHip].x + s.pose[k].lm![LM.rHip].x) / 2;
+    const stepStartK = tt.findIndex((_, k) => k > 0 && Math.abs(hip(k) - hip(0)) * DEMO_STEPUP.width > 2);
+    expect(a.ball[0].t).toBeLessThanOrEqual(tt[stepStartK]);
+    const hb = a.ballPathStartInfo!.handsBreakT;
+    expect(a.ball[0].t).toBeLessThan(hb);
+    expect(a.ball.some((p) => p.t < hb) && a.ball.some((p) => p.t > hb)).toBe(true);
+    expect(Math.abs(a.ball[a.ball.length - 1].t - truthRel)).toBeLessThanOrEqual(s.dt + 1);
+    expect(a.ball.every((p) => p.t <= a.events.release + 1e-6)).toBe(true);
+  });
+
+  it('stays on the ball through the step-up (pre-hands-break error small)', () => {
+    const pre = a.ball.filter((p) => p.t < a.ballPathStartInfo!.handsBreakT);
+    expect(pre.length).toBeGreaterThan(40);
+    const errs = pre.map((p) => errTorso(p, s.truth[nearestIndex(tt, p.t)]!, s, a.torsoLen));
+    const mean = errs.reduce((x, y) => x + y, 0) / errs.length;
+    expect(mean).toBeLessThan(0.12);
+    expect(Math.max(...errs)).toBeLessThan(0.4);
+  });
+
+  it('hand-only (no colour) carry uses the two-hand estimate and still starts before the step-up', () => {
+    const h = rebuildBall(buildAnalysis(s.pose, s.clip.meta, { handedness: 'right' }));
+    expect(h.ball[0].t).toBeLessThanOrEqual(s.pose[2].t);
+    expect(h.ball.filter((p) => p.t < h.ballPathStartInfo!.handsBreakT).every((p) => p.source === 'hand' || p.source === 'interp')).toBe(true);
+    expect(h.ball[h.ball.length - 1].t).toBeCloseTo(h.events.release, 6);
+  });
+
+  it('toggle "Hands break" restores the v3 start; manual "Mark path start" wins', () => {
+    const b = rebuildBall({ ...a, pathStartMode: 'handsBreak' });
+    expect(b.ball[0].t).toBeGreaterThanOrEqual(b.ballPathStartInfo!.handsBreakT - 0.5);
+    expect(b.ballPathStartInfo!.source).toBe('hands-break');
+    const mark = tt[20];
+    const c = rebuildBall({ ...a, pathStartOverride: mark });
+    expect(c.ballPathStartInfo!.source).toBe('manual');
+    expect(c.ball[0].t).toBeGreaterThanOrEqual(mark - 0.5);
+    expect(c.ball[0].t).toBeLessThan(mark + s.dt);
+    const d = rebuildBall({ ...a, pathStartMode: 'ballInHands', pathStartOverride: null });
+    expect(d.ball[0].t).toBe(a.ball[0].t);
+  });
+
+  it('camera pan during the carry: path still starts early and ends at release (±1 frame)', () => {
+    const sp = scene(DEMO_STEPUP, { pan: (t) => 0.1 * Math.sin(t / 350) });
+    const r = analyse(sp).a;
+    expect(r.ball[0].t).toBeLessThan(r.ballPathStartInfo!.handsBreakT - 500);
+    expect(Math.abs(r.ball[r.ball.length - 1].t - sp.clip.truth.release)).toBeLessThanOrEqual(sp.dt + 1);
+    const ptt = sp.pose.map((f) => f.t);
+    const pre = r.ball.filter((p) => p.t < r.ballPathStartInfo!.handsBreakT);
+    const errs = pre.map((p) => errTorso(p, sp.truth[nearestIndex(ptt, p.t)]!, sp, r.torsoLen));
+    expect(errs.reduce((x, y) => x + y, 0) / errs.length).toBeLessThan(0.15);
+  });
+
+  it('JSON round trip keeps the start mode and override', () => {
+    const b = rebuildBall({ ...a, pathStartMode: 'handsBreak', pathStartOverride: tt[30] });
+    const back = parseThrowLabJSON(JSON.stringify(buildLibraryFile([{ id: 'y', name: 'S', kind: 'session', createdAt: 0, analysis: b }]))).sessions[0].analysis!;
+    expect(back.pathStartMode).toBe('handsBreak');
+    expect(back.pathStartOverride).toBe(tt[30]);
+    expect(back).toEqual(JSON.parse(JSON.stringify(b)));
+  });
+
+  it('v3 session migrates to v4 and its path now starts before hands break', () => {
+    const old: any = { ...a, version: 3 };
+    delete old.pathStartMode; delete old.pathStartOverride; delete old.ballPathStartInfo;
+    const m = migrateAnalysis(old as Analysis)!;
+    expect(m.version).toBe(ANALYSIS_VERSION);
+    expect(m.pathStartMode).toBe('ballInHands');
+    expect(m.ball[0].t).toBeLessThan(m.ballPathStartInfo!.handsBreakT - 500);
+    expect(m.events.release).toBe(a.events.release);
+    const out = parseThrowLabJSON(JSON.stringify(buildLibraryFile([{ id: 'z', name: 'v3', kind: 'session', createdAt: 0, analysis: old }])));
+    expect(out.sessions[0].analysis!.version).toBe(ANALYSIS_VERSION);
+    expect(out.sessions[0].analysis!.ball[0].t).toBeLessThan(m.ballPathStartInfo!.handsBreakT);
   });
 });

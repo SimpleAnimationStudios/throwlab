@@ -85,7 +85,7 @@ export function ProcessingView({ id }: { id: string }) {
         } catch (e) {
           analysis.notes.push('Automatic ball tracking failed; you can tap the ball to add keyframes.');
         }
-        if (!analysis.ballColor) analysis.notes.push('Ball path is estimated from the hand landmarks (hands break → release). Tap the ball once in "Edit ball" and re-track to refine it from the pixels and measure the release from ball–hand separation.');
+        if (!analysis.ballColor) analysis.notes.push('Ball path is estimated from the hand landmarks (ball in hands → release; hands break is a marker). Tap the ball once in "Edit ball" and re-track to refine it from the pixels and measure the release from ball–hand separation.');
         if (!alive()) return;
         setStep(5);
         await seekTo(video, analysis.events.release / 1000);

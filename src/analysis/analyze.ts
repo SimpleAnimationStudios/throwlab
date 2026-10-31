@@ -1,5 +1,5 @@
 import { mergeTrack } from './ballTrack';
-import { handPathCompensated, pathStartTime, reconcileRelease, trimToRelease } from './ballPath';
+import { handPathCompensated, pathStartInfo, reconcileRelease, trimToRelease } from './ballPath';
 import { computeBallMetrics, metricContext } from './metrics';
 import { VideoMeta, detectPhases } from './phases';
 import { ANALYSIS_VERSION, Analysis, BallPoint, Handedness, PoseFrame } from './types';
@@ -34,6 +34,8 @@ export function buildAnalysis(frames: PoseFrame[], meta: VideoMeta, opts: BuildO
     ballColor: opts.ballColor,
     ballSeparation: null,
     releaseOverride: null,
+    pathStartMode: 'ballInHands',
+    pathStartOverride: null,
     wristSpeed: det.wristSpeed.map((v) => Number(v.toFixed(3))),
     ballMetrics: { releaseAngleDeg: null, releaseAngleSource: null, releaseHeight: null, apexRise: null, loadPathLength: null, flightConfidence: 0, flightPoints: 0 },
     peakWristSpeed: det.peakWristSpeed,
@@ -69,11 +71,13 @@ export function rebuildBall(a: Analysis): Analysis {
   a.releaseInfo = info;
   const rel = info.t;
   const bs = a.phases.find((p) => p.key === 'backstroke');
-  const start = pathStartTime(a.events, bs?.start ?? null);
+  const ps = pathStartInfo(a.frames, a.events, { hand: a.handedness, torsoLen: a.torsoLen, aspect: (a.width || 16) / (a.height || 9), backstrokeStart: bs?.start ?? null, mode: a.pathStartMode ?? 'ballInHands', override: a.pathStartOverride });
+  const start = ps.t;
   a.ballPathStart = start;
+  a.ballPathStartInfo = ps;
   const synthetic = a.ballAuto.length > 0 && a.ballAuto.every((p) => p.source === 'synthetic');
   const autoIn = a.ballAuto.filter((p) => p.source !== 'predicted' && p.t >= start - 0.5 && p.t <= rel + dt + 0.5);
-  const hand = synthetic ? [] : handPathCompensated(a.frames, a.handedness, start, rel + dt).filter((h) => !autoIn.some((q) => Math.abs(q.t - h.t) < dt / 2));
+  const hand = synthetic ? [] : handPathCompensated(a.frames, a.handedness, start, rel + dt, { torsoLen: a.torsoLen, aspect: (a.width || 16) / (a.height || 9), untilT: ps.handsBreakT }).filter((h) => !autoIn.some((q) => Math.abs(q.t - h.t) < dt / 2));
   const manualIn = a.ballManual.filter((p) => p.t >= start - 0.5 && p.t <= rel + dt + 0.5);
   const merged = mergeTrack([...hand, ...autoIn], manualIn, a.frames.map((f) => f.t));
   a.ball = trimToRelease(merged, start, rel);

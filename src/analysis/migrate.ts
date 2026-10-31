@@ -25,8 +25,11 @@ export function migrateAnalysis(old: Analysis): Analysis | null {
     a.version = ANALYSIS_VERSION;
     a.pathStartMode = old.pathStartMode ?? 'ballInHands';
     a.pathStartOverride = old.pathStartOverride ?? null;
+    a.pathSmoothing = old.pathSmoothing ?? 'medium';
     rebuildBall(a);
-    a.notes.push((old.version ?? 1) >= 3
+    a.notes.push((old.version ?? 1) >= 4
+      ? 'Upgraded to v5 — ball path cleaned: ordered, outliers removed and smoothed (Path smoothing: Medium).'
+      : (old.version ?? 1) >= 3
       ? 'Upgraded to v4 — ball path now starts when the ball is in the hands (before the step-up), still ends at release.'
       : 'Upgraded to v4 — ball path re-derived: ball in hands → release (stored release time kept).');
     return a;

@@ -90,6 +90,15 @@ export function twoHandHold(lm: Landmark[] | null, hand: Handedness, torsoLen: n
   return { x: (tx + gw.x) / 2, y: (ty + gw.y) / 2, conf };
 }
 
+/** Ball estimate between the throwing-hand ball point and the lead wrist (no hold test). */
+function twoHandMid(lm: Landmark[] | null, hand: Handedness): (Pt & { conf: number }) | null {
+  if (!lm) return null;
+  const gw = lm[hand === 'right' ? LM.lWrist : LM.rWrist];
+  const tb = handBallPoint(lm, hand);
+  if (!tb || !gw || gw.v < 0.3) return null;
+  return { x: (tb.x + gw.x) / 2, y: (tb.y + gw.y) / 2, conf: Math.min(tb.conf, gw.v) * 0.8 };
+}
+
 /**
  * Earliest time of the continuous two-hand hold that leads into `beforeT` (hands break). Short gaps
  * (≤ `maxGap` frames of missed landmarks) are bridged; returns null when the ball is not seen held near beforeT.
@@ -145,13 +154,27 @@ function smooth3(v: number[]): number[] {
  * separately, and the two are added back — so a QB stepping forward does not smear the path.
  */
 export function handPathCompensated(frames: PoseFrame[], hand: Handedness, fromT: number, toT: number, hold?: { torsoLen: number; aspect: number; untilT: number }): BallPoint[] {
-  const raw: { t: number; p: Pt; a: Pt | null; conf: number }[] = [];
+  // v5: the two-hand ("ball between the hands") and one-hand estimates sit ~0.2–0.4 torso apart. Choosing between
+  // them frame by frame (whenever the hold test flickers) made the path jump back and forth. Now both are computed
+  // on every frame and blended with a weight that is median-filtered and eased over ~7 frames, so the hand-off from
+  // carry to throwing hand is one smooth transition.
+  const rows: { t: number; one: (Pt & { conf: number }) | null; two: (Pt & { conf: number }) | null; held: number; a: Pt | null }[] = [];
   for (const f of frames) {
     if (f.t < fromT - 0.5 || f.t > toT + 0.5) continue;
-    // Before hands break, a two-hand carry gives the better estimate (ball between the hands at the chest).
-    const p = (hold && f.t <= hold.untilT + 0.5 ? twoHandHold(f.lm, hand, hold.torsoLen, hold.aspect) : null) ?? handBallPoint(f.lm, hand);
-    if (p) raw.push({ t: f.t, p, a: bodyAnchor(f.lm), conf: p.conf });
+    const one = handBallPoint(f.lm, hand);
+    const two = hold && f.t <= hold.untilT + 0.5 ? twoHandMid(f.lm, hand) : null;
+    const held = hold && f.t <= hold.untilT + 0.5 && twoHandHold(f.lm, hand, hold.torsoLen, hold.aspect) ? 1 : 0;
+    if (one || two) rows.push({ t: f.t, one, two, held, a: bodyAnchor(f.lm) });
   }
+  const hm = rows.map((_, i) => median(rows.slice(Math.max(0, i - 3), i + 4).map((r) => r.held)));
+  const w = hm.map((_, i) => { const s = hm.slice(Math.max(0, i - 3), i + 4); return s.reduce((x, y) => x + y, 0) / s.length; });
+  const raw: { t: number; p: Pt; a: Pt | null; conf: number }[] = [];
+  rows.forEach((r, i) => {
+    let p: Pt & { conf: number };
+    if (r.one && r.two) { const k = w[i]; p = { x: r.one.x + (r.two.x - r.one.x) * k, y: r.one.y + (r.two.y - r.one.y) * k, conf: r.one.conf + (r.two.conf - r.one.conf) * k }; }
+    else p = (r.one ?? r.two)!;
+    raw.push({ t: r.t, p, a: r.a, conf: p.conf });
+  });
   if (raw.length < 3 || raw.some((r) => !r.a)) {
     return raw.map((r) => ({ t: r.t, x: r.p.x, y: r.p.y, conf: Number(r.conf.toFixed(2)), source: 'hand' as const }));
   }

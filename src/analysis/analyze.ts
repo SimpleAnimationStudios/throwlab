@@ -1,4 +1,5 @@
 import { mergeTrack } from './ballTrack';
+import { cleanBallPath } from './smoothPath';
 import { handPathCompensated, pathStartInfo, reconcileRelease, trimToRelease } from './ballPath';
 import { computeBallMetrics, metricContext } from './metrics';
 import { VideoMeta, detectPhases } from './phases';
@@ -80,11 +81,15 @@ export function rebuildBall(a: Analysis): Analysis {
   const hand = synthetic ? [] : handPathCompensated(a.frames, a.handedness, start, rel + dt, { torsoLen: a.torsoLen, aspect: (a.width || 16) / (a.height || 9), untilT: ps.handsBreakT }).filter((h) => !autoIn.some((q) => Math.abs(q.t - h.t) < dt / 2));
   const manualIn = a.ballManual.filter((p) => p.t >= start - 0.5 && p.t <= rel + dt + 0.5);
   const merged = mergeTrack([...hand, ...autoIn], manualIn, a.frames.map((f) => f.t));
-  a.ball = trimToRelease(merged, start, rel);
-  a.ballFlight = [
+  // v5: keep the raw merged path for reference; display + metrics use the cleaned (ordered, outlier-free, smoothed) one.
+  const aspect = (a.width || 16) / (a.height || 9);
+  const co = { level: a.pathSmoothing ?? 'medium', aspect, torsoLen: a.torsoLen, frameMs: dt } as const;
+  a.ballRaw = trimToRelease(merged, start, rel);
+  a.ball = trimToRelease(cleanBallPath(merged.filter((p) => p.t >= start - 0.5 && p.t <= rel + dt + 0.5), co), start, rel);
+  a.ballFlight = cleanBallPath([
     ...a.ballAuto.filter((p) => p.t > rel + 0.5 && p.source !== 'predicted'),
     ...a.ballManual.filter((p) => p.t > rel + 0.5).map((p) => ({ ...p, source: 'manual' as const, conf: 1 })),
-  ].sort((p, q) => p.t - q.t);
+  ], co);
   const m = computeBallMetrics(a.ball, metricContext(a));
   const fl = a.ballFlight;
   a.ballMetrics = {

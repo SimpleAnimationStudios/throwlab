@@ -141,6 +141,7 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
   const markRelease = async () => { await persist(rebuildBall({ ...a, releaseOverride: Math.round(clock.time * 100) / 100 })); toast('Release marked — ball path now ends here'); };
   const markStart = async () => { await persist(rebuildBall({ ...a, pathStartOverride: Math.round(clock.time * 100) / 100 })); toast('Path start marked — ball path now starts here'); };
   const resetStart = async () => { await persist(rebuildBall({ ...a, pathStartOverride: null })); toast('Path start back to automatic'); };
+  const setSmoothing = async (m: 'low' | 'medium' | 'high') => { await persist(rebuildBall({ ...a, pathSmoothing: m })); };
   const setStartMode = async (m: 'ballInHands' | 'handsBreak') => { await persist(rebuildBall({ ...a, pathStartMode: m })); };
   const psi = a.ballPathStartInfo;
   const startSrc = psi ? ({ 'ball-in-hands': 'ball held in both hands', 'motion-start': 'start of motion', 'first-pose': 'first frame with a pose', 'hands-break': 'hands break', 'pre-throw': 'pre-throw carry (1.5 s before hands break)', manual: 'marked manually' } as const)[psi.source] : '—';
@@ -256,13 +257,19 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
                     <Metric k="Hands break → release path" v={fmtNum(bm.loadPathLength, 2)} u="torso" />
                   </div>
                   <div className="note info"><Info size={15} /><span>
-                    {rec.isDemo ? 'Demo ball path is synthetic ground truth, cut at release.' : <>The path covers the throwing motion only: it starts at Hands Break and ends exactly at release (pre-throw drop/step-up and post-release flight are excluded). {a.ballColor ? 'In-hand positions are refined from the pixels near the hand where the ball was found; the rest is estimated from the hand landmarks, compensated for body movement.' : 'Positions are estimated from the hand landmarks, compensated for body movement. Tap the ball once and re-track to refine them from the pixels.'}</>}
+                    {rec.isDemo ? 'Demo ball path is synthetic ground truth, cut at release.' : <>The path runs from the ball in the hands to exactly the release (post-release flight is excluded). It is drawn in time order, with spikes removed and smoothed (see Path smoothing). {a.ballColor ? 'In-hand positions are refined from the pixels near the hand where the ball was found; the rest is estimated from the hand landmarks, compensated for body movement.' : 'Positions are estimated from the hand landmarks, compensated for body movement. Tap the ball once and re-track to refine them from the pixels.'}</>}
                   </span></div>
                   <div className="row wrap" style={{ fontSize: 12, gap: 6 }} data-testid="path-start-mode">
                     <span>Path starts at:</span>
                     <button className={`btn sm ${(a.pathStartMode ?? 'ballInHands') === 'ballInHands' ? 'on' : 'ghost'}`} onClick={() => setStartMode('ballInHands')} title="From the set / carry position, before any drop or step-up (default)">Ball in hands</button>
                     <button className={`btn sm ${a.pathStartMode === 'handsBreak' ? 'on' : 'ghost'}`} onClick={() => setStartMode('handsBreak')} title="From the moment the hands separate (v3 behaviour)">Hands break</button>
                     <span className="faint num">starts {psi ? Math.round(psi.t) : '—'} ms · {startSrc}{psi ? ` · hands break ${Math.round(psi.handsBreakT)} ms (marker)` : ''}</span>
+                  </div>
+                  <div className="row wrap" style={{ fontSize: 12, gap: 6 }} data-testid="path-smoothing">
+                    <span title="The path is put in time order (one point per frame), spikes are removed and it is smoothed over the whole clip. Raw points are kept for research.">Path smoothing:</span>
+                    {(['low', 'medium', 'high'] as const).map((m) => (
+                      <button key={m} className={`btn sm ${(a.pathSmoothing ?? 'medium') === m ? 'on' : 'ghost'}`} onClick={() => setSmoothing(m)}>{m[0].toUpperCase() + m.slice(1)}</button>
+                    ))}
                   </div>
                   <label className="row" style={{ fontSize: 12, gap: 6, cursor: 'pointer' }}>
                     <input type="checkbox" checked={settings.showPostRelease} onChange={(e) => setSettings({ showPostRelease: e.target.checked })} />

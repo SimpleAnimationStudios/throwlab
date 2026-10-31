@@ -131,6 +131,7 @@ function parseAnalysis(raw: unknown, where: string): Analysis {
     releaseOverride: fin(raw.releaseOverride) ? raw.releaseOverride : null,
     pathStartMode: raw.pathStartMode === 'handsBreak' ? 'handsBreak' : 'ballInHands',
     pathStartOverride: fin(raw.pathStartOverride) ? raw.pathStartOverride : null,
+    ...(['off', 'low', 'medium', 'high'].includes(raw.pathSmoothing as string) ? { pathSmoothing: raw.pathSmoothing } : {}),
     ballSeparation: isObj(raw.ballSeparation) && fin(raw.ballSeparation.t) && fin(raw.ballSeparation.conf)
       ? { t: raw.ballSeparation.t, conf: Math.max(0, Math.min(1, raw.ballSeparation.conf)) } : null,
     releaseInfo: isObj(raw.releaseInfo) && fin(raw.releaseInfo.wristT) && fin(raw.releaseInfo.t)

@@ -107,3 +107,9 @@ See **ARCHITECTURE.md** for how the analysis works and for its limitations.
 - Format: `throwlab.library`, `schemaVersion: 3`, plus `appVersion`. Older `throwlab.session` exports (v2) still load. v1-analysis files are upgraded with the existing migration code. Comparison exports can't be imported, and the app says so.
 - Safety: the file is read with `JSON.parse` only, with a 100 MB limit and at most 500 sessions. Every field is type-checked and copied explicitly. Prototype keys are dropped, and thumbnails must be `data:image` URLs.
 - Browser check: `npx serve dist -l 4173 & node scripts/screens-v4.mjs`
+
+### Clean ball path (v7)
+The ball path is now put in time order (one point per frame), spikes are removed and it is smoothed over the whole
+clip, so the carry at the chest is a smooth curve instead of a scribble. Choose **Path smoothing: Low / Medium / High**
+in the Ball path tab (saved with the session and in JSON). The raw, unsmoothed path is kept for research (`ballRaw`).
+The path still ends exactly at release.

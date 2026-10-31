@@ -122,30 +122,49 @@ export interface TrailStyle {
   scale?: number;
 }
 
+/**
+ * Draw the ball path up to time t as ONE smooth curve (quadratic segments through the midpoints of the cleaned,
+ * chronological points) with small evenly spaced dots (~every 100 ms) instead of a dot/segment per noisy frame.
+ */
 export function drawBallTrail(ctx: CanvasRenderingContext2D, path: BallPoint[], t: number, r: Rect, st: TrailStyle) {
   if (path.length < 2) return;
-  const X = (p: BallPoint) => r.x + p.x * r.w, Y = (p: BallPoint) => r.y + p.y * r.h;
+  const X = (p: { x: number }) => r.x + p.x * r.w, Y = (p: { y: number }) => r.y + p.y * r.h;
   const sc = st.scale ?? 1;
   const lw = (st.width ?? Math.max(2, r.h / 200)) * sc;
+  const curve = (pts: { x: number; y: number }[]) => {
+    ctx.beginPath();
+    ctx.moveTo(X(pts[0]), Y(pts[0]));
+    if (pts.length === 2) { ctx.lineTo(X(pts[1]), Y(pts[1])); return; }
+    for (let i = 1; i < pts.length - 1; i++) {
+      const mx = (X(pts[i]) + X(pts[i + 1])) / 2, my = (Y(pts[i]) + Y(pts[i + 1])) / 2;
+      ctx.quadraticCurveTo(X(pts[i]), Y(pts[i]), mx, my);
+    }
+    const l = pts[pts.length - 1];
+    ctx.lineTo(X(l), Y(l));
+  };
   ctx.save();
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   if (st.ghost) {
     ctx.globalAlpha = sc > 1 ? 0.35 : 0.22; ctx.strokeStyle = st.color; ctx.lineWidth = lw; ctx.setLineDash([2, 6]);
-    ctx.beginPath(); path.forEach((p, i) => (i ? ctx.lineTo(X(p), Y(p)) : ctx.moveTo(X(p), Y(p)))); ctx.stroke();
+    curve(path); ctx.stroke();
     ctx.setLineDash([]);
   }
-  ctx.globalAlpha = 1;
-  for (let i = 1; i < path.length; i++) {
-    const a = path[i - 1], b = path[i];
-    if (b.t > t) break;
-    const weak = b.source === 'interp' || b.source === 'predicted' || b.conf < 0.35;
-    ctx.setLineDash(weak ? [4, 5] : []);
-    ctx.strokeStyle = st.color;
-    ctx.globalAlpha = 0.35 + 0.65 * Math.min(1, b.conf + 0.2);
-    ctx.lineWidth = lw;
-    ctx.beginPath(); ctx.moveTo(X(a), Y(a)); ctx.lineTo(X(b), Y(b)); ctx.stroke();
+  const done: { t: number; x: number; y: number }[] = path.filter((p) => p.t <= t);
+  const cur = ballAt(path, t);
+  if (cur && done.length && t > done[done.length - 1].t) done.push(cur);
+  if (done.length >= 2) {
+    ctx.globalAlpha = 0.95; ctx.strokeStyle = st.color; ctx.lineWidth = lw;
+    curve(done); ctx.stroke();
+    // Evenly spaced dots (~100 ms apart).
+    ctx.fillStyle = st.color;
+    let next = path[0].t;
+    for (const p of path) {
+      if (p.t > t) break;
+      if (p.t + 0.5 < next) continue;
+      next = p.t + 100;
+      ctx.beginPath(); ctx.arc(X(p), Y(p), Math.max(1.5, lw * 0.9), 0, Math.PI * 2); ctx.fill();
+    }
   }
-  ctx.setLineDash([]);
   for (const p of path) {
     if (p.t > t) break;
     if (p.source === 'manual') {
@@ -153,19 +172,16 @@ export function drawBallTrail(ctx: CanvasRenderingContext2D, path: BallPoint[], 
       ctx.beginPath(); ctx.rect(X(p) - 4, Y(p) - 4, 8, 8); ctx.fill(); ctx.stroke();
     }
   }
-  if (st.marker !== false) {
-    const cur = ballAt(path, t);
-    if (cur) {
-      const R = Math.max(5, r.h / 70) * Math.sqrt(sc);
-      ctx.globalAlpha = 1;
-      ctx.shadowColor = st.color; ctx.shadowBlur = 14;
-      ctx.fillStyle = st.color;
-      ctx.beginPath(); ctx.ellipse(X(cur), Y(cur), R * 1.25, R * 0.8, -0.5, 0, Math.PI * 2); ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 1.5; ctx.stroke();
-      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.moveTo(X(cur) - R * 0.5, Y(cur) + R * 0.1); ctx.lineTo(X(cur) + R * 0.5, Y(cur) - R * 0.25); ctx.stroke();
-    }
+  if (st.marker !== false && cur) {
+    const R = Math.max(5, r.h / 70) * Math.sqrt(sc);
+    ctx.globalAlpha = 1;
+    ctx.shadowColor = st.color; ctx.shadowBlur = 14;
+    ctx.fillStyle = st.color;
+    ctx.beginPath(); ctx.ellipse(X(cur), Y(cur), R * 1.25, R * 0.8, -0.5, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(X(cur) - R * 0.5, Y(cur) + R * 0.1); ctx.lineTo(X(cur) + R * 0.5, Y(cur) - R * 0.25); ctx.stroke();
   }
   ctx.restore();
 }

@@ -1,4 +1,5 @@
 /** Core data model shared by the analysis modules and the UI. All times are in milliseconds. */
+import type { PathSmoothing } from './smoothPath';
 import type { PathStartInfo, PathStartMode, ReleaseInfo } from './ballPath';
 
 /** A single pose landmark in normalized image coordinates (0..1), MediaPipe convention. */
@@ -161,6 +162,10 @@ export interface Analysis {
   pathStartOverride?: number | null;
   /** How the path start was chosen (derived; recomputed on load). */
   ballPathStartInfo?: PathStartInfo;
+  /** v5: path smoothing level (default 'medium'). Display and metrics use the smoothed path. */
+  pathSmoothing?: PathSmoothing;
+  /** v5: the unsmoothed merged path (start → release), kept for reference / research. Derived; recomputed on load. */
+  ballRaw?: BallPoint[];
   /** User-placed keyframes. */
   ballManual: BallPoint[];
   /** Optional ball colour sampled from a user tap. */
@@ -204,9 +209,10 @@ export interface SessionRecord {
 /**
  * v1 = old 7-phase sequential model (set/load/stride/...); v2 = 3-lane overlapping model;
  * v4 = ball path starts with the ball in the hands (set / carry / step-up), hands break is a marker; start mode + override.
+ * v5 = ball path cleaned: chronological, one point per frame, outliers removed, Kalman/RTS-smoothed (pathSmoothing).
  * v3 = ball path trimmed to hands break → release, reconciled release (releaseInfo), post-release kept in ballFlight.
  */
-export const ANALYSIS_VERSION = 4;
+export const ANALYSIS_VERSION = 5;
 
 /** MediaPipe Pose landmark indices used by the analysis. */
 export const LM = {

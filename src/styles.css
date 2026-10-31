@@ -435,3 +435,11 @@ i.diamond { display: inline-block; width: 9px; height: 9px; transform: rotate(45
 .cmp-sub { margin: 18px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--text-3); }
 
 .ltl-bar.clip-l { border-top-left-radius: 0; border-bottom-left-radius: 0; -webkit-mask-image: linear-gradient(90deg, rgba(0,0,0,.35), #000 18px); mask-image: linear-gradient(90deg, rgba(0,0,0,.35), #000 18px); }
+
+/* JSON save / load */
+.import-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow: auto; }
+.import-row { display: flex; gap: 12px; align-items: center; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+.import-row img, .import-row .ph { width: 72px; height: 48px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); flex: none; display: grid; place-items: center; color: var(--text-3); }
+.import-row input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); flex: none; }
+.drop-zone { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(6, 8, 12, .78); pointer-events: none; }
+.drop-zone > div { border: 2px dashed var(--accent); border-radius: 20px; padding: 40px 56px; color: var(--accent); font-weight: 700; font-size: 18px; display: flex; gap: 12px; align-items: center; background: rgba(200, 255, 61, .06); }

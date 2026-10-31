@@ -52,7 +52,8 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage(props, r
   const ghostPath = useMemo(() => (props.ghost && ghostTf ? transformPath(props.ghost.analysis.ball, ghostTf, a.events.release - props.ghost.analysis.events.release) : null), [props.ghost, ghostTf, a]);
   const aspect = Math.min(2.2, Math.max(0.75, a.width / a.height));
   const groundY = useMemo(() => estimateGroundY(a.frames), [a]);
-  const motion = !!props.motionOnly && !props.editBall;
+  // No video (e.g. loaded from JSON) on a real clip → always Motion only.
+  const motion = (!!props.motionOnly || (!url && !isDemo)) && !props.editBall;
 
   // Keep the <video> element in sync with the external clock.
   useEffect(() => {
@@ -108,7 +109,7 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage(props, r
       const v = vRef.current;
       let t = Math.max(0, Math.min(a.durationMs, p.time));
       if (v && p.playing && !v.paused) t = v.currentTime * 1000 - frameMs * 0.4;
-      const mo = !!p.motionOnly && !p.editBall;
+      const mo = (!!p.motionOnly || (!url && !p.isDemo)) && !p.editBall;
       if (bgRef.current && (mo || !url)) {
         const bctx = bgRef.current.getContext('2d')!;
         bctx.setTransform(dpr, 0, 0, dpr, 0, 0);

@@ -1,4 +1,4 @@
-import { Activity, ArrowLeft, Crosshair, Download, Eraser, Footprints, GitCompareArrows, Info, MousePointerClick, Radar, Sparkles, Target, Trash2, Wand2 } from 'lucide-react';
+import { Activity, ArrowLeft, Crosshair, Download, Eraser, EyeOff, Footprints, GitCompareArrows, Info, MousePointerClick, Radar, Sparkles, Target, Trash2, Wand2 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { buildAnalysis, rebuildBall } from '../analysis/analyze';
 import { normalizePath } from '../analysis/compare';
@@ -15,12 +15,14 @@ import { Transport } from '../components/Transport';
 import { ConfBadge, Empty, useToast } from '../components/ui';
 import { runBallTracking } from '../lib/ballRunner';
 import { exportSessionJSON } from '../lib/exporters';
+import { jsonFilename } from '../lib/jsonio';
+import { AttachVideoButton } from '../components/AttachVideo';
 import { fmtNum, fmtSigned } from '../lib/format';
 import { Settings } from '../lib/settings';
 import { useClock, useTransportKeys } from '../lib/useClock';
 import { downloadBlob, loadVideo } from '../lib/video';
+import { renderThumb } from '../lib/thumbs';
 import { useStore } from '../store';
-import { slug } from './LibraryView';
 
 type Tab = 'phases' | 'ball' | 'metrics';
 
@@ -48,6 +50,22 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
   const toggleVideo = () => setSettings({ showVideo: !settings.showVideo });
   const accent = rec.kind === 'reference' ? '#ff9f43' : '#3de0ff';
   const canEditBall = !rec.isDemo && !!rec.video;
+
+  const attachVideo = async (f: File) => {
+    let v: HTMLVideoElement | null = null;
+    try {
+      v = await loadVideo(f);
+      const ms = v.duration * 1000;
+      const r = { ...rec, video: f as Blob, videoType: f.type || rec.videoType, thumb: rec.thumb ?? renderThumb(a, null, a.events.release, accent) };
+      setRec(r);
+      await save(r);
+      const off = Number.isFinite(ms) && Math.abs(ms - a.durationMs) > Math.max(300, a.durationMs * 0.15);
+      if (off) toast(`Video attached, but its length (${(ms / 1000).toFixed(1)} s) differs from the analysis (${(a.durationMs / 1000).toFixed(1)} s) — is it the original clip?`, 'err');
+      else { toast('Video attached'); setSettings({ showVideo: true }); }
+    } catch (e: any) {
+      toast(`Couldn’t attach video: ${e?.message ?? e}`, 'err');
+    } finally { if (v) URL.revokeObjectURL(v.src); }
+  };
 
   const persist = async (next: Analysis) => {
     const r = { ...rec, analysis: { ...next } };
@@ -135,13 +153,17 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
           <select className="select" style={{ width: 150, height: 34 }} value={a.handedness} onChange={(e) => setHand(e.target.value as Handedness)} aria-label="Throwing hand" title="Override throwing hand and re-run phase detection">
             <option value="right">Right-handed</option><option value="left">Left-handed</option>
           </select>
-          <button className="btn" onClick={() => downloadBlob(exportSessionJSON(rec), `${slug(rec.name)}.throwlab.json`)}><Download size={15} />JSON</button>
+          <button className="btn" onClick={() => { downloadBlob(exportSessionJSON(rec), jsonFilename(rec.name)); toast('Saved JSON (video not included)'); }} title="Save analysis as JSON (video not included)"><Download size={15} />Save JSON</button>
+          {!rec.video && !rec.isDemo && <AttachVideoButton onFile={attachVideo} />}
           <button className="btn primary" onClick={() => go(rec.kind === 'reference' ? { name: 'compare', b: rec.id } : { name: 'compare', a: rec.id, b: settings.activeReferenceId ?? undefined })}><GitCompareArrows size={15} />Compare</button>
         </div>
       </div>
 
       <div className="session">
         <div style={{ minWidth: 0 }}>
+          {!rec.video && !rec.isDemo && (
+            <div className="note info" style={{ marginBottom: 10 }} data-testid="no-video-note"><EyeOff size={16} /><span>No video attached (loaded from JSON). Skeleton, ball and timeline play in Motion only mode — use <b>Attach video</b> to re-link the original clip.</span></div>
+          )}
           <div className="stage-wrap">
             <Stage ref={stageRef} analysis={a} video={rec.video} isDemo={rec.isDemo} time={clock.time} playing={clock.playing} rate={clock.rate}
               overlays={overlays} motionOnly={!settings.showVideo} accent={accent} editBall={edit} onTap={onTap} maxHeight="68vh"

@@ -1,20 +1,19 @@
+import { buildLibraryFile, toBlob } from './jsonio';
 import { Comparison, NormPoint } from '../analysis/compare';
 import { nearestIndex } from '../analysis/signal';
 import { Analysis, EVENT_META, LANES, LANE_ROWS, MOMENT_META, PHASE_META, SessionRecord } from '../analysis/types';
 import { containRect, drawBallTrail, drawDemoBackground, drawSkeleton } from './draw';
 
-function stripAnalysis(a: Analysis) {
-  return { ...a, frames: a.frames.map((f) => ({ t: f.t, lm: f.lm ? f.lm.map((l) => [l.x, l.y, l.z, l.v]) : null })) };
+/**
+ * Single-session JSON save. Backward compatible: older readers saw `format: 'throwlab.session'`; the file is now a
+ * schema-3 library container with one session (videos never included). See lib/jsonio.ts.
+ */
+export function exportSessionJSON(s: SessionRecord): Blob {
+  return toBlob(buildLibraryFile([s]));
 }
 
-export function exportSessionJSON(s: SessionRecord): Blob {
-  const out = {
-    format: 'throwlab.session', version: 2, phaseModel: 'v2: 3 overlapping lanes (footwork/body/arm) + Upper 90 moment', exportedAt: new Date().toISOString(),
-    id: s.id, name: s.name, kind: s.kind, athlete: s.athlete, isDemo: !!s.isDemo, createdAt: new Date(s.createdAt).toISOString(),
-    landmarkFormat: 'frames[].lm = 33 × [x, y, z, visibility] (MediaPipe normalized image coords) or null',
-    analysis: s.analysis ? stripAnalysis(s.analysis) : null,
-  };
-  return new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
+export function exportLibraryJSON(list: SessionRecord[]): Blob {
+  return toBlob(buildLibraryFile(list));
 }
 
 export function exportComparisonJSON(a: SessionRecord, b: SessionRecord, c: Comparison): Blob {

@@ -163,3 +163,12 @@ Hip–shoulder separation, Hip Drive, Shoulder Rotation and the kinematic sequen
 ## Motion-only mode (v3)
 
 `Settings.showVideo` (persisted in `localStorage`, default `true`) is toggled by the **Video** button in `OverlayToggles` (same row/style as Skeleton / Ball / Angles) or the **V** key, in both Session and Compare. `Stage` receives `motionOnly`; it keeps the `<video>` mounted, playing and seeking (only `opacity: 0`), so the clock/overlay sync logic is unchanged. The `bg` canvas then draws `drawMotionBackground` — a dark grid aligned to the same `containRect` used for overlays, plus a ground line from `estimateGroundY` — and skeleton / ball / angle strokes are scaled up (angles also get vertex arcs). In compare overlay mode the reference ghost is drawn dashed orange vs. the athlete's solid white/cyan skeleton. Ball edit mode forces the video visible.
+
+## JSON save / load (`src/lib/jsonio.ts`, `src/components/JsonIO.tsx`)
+
+- `buildLibraryFile(records)` → schema 3 `throwlab.library` container. `exportSessionJSON` / `exportLibraryJSON` in `exporters.ts` wrap it, so single-session saves use the same format. Video blobs are never serialized.
+- `parseThrowLabJSON(text, size)` validates and rebuilds `SessionRecord`s. It throws `ImportError` with a message for the user. It accepts `throwlab.library` (schema ≤ 3) and the older `throwlab.session` (v1/v2). Analyses older than `ANALYSIS_VERSION` go through `migrateRecord`.
+- `findDuplicates` / `planImport(incoming, existing, 'rename'|'replace'|'skip', newId)` are pure functions. Replace keeps the existing video.
+- UI: `LoadJsonButton`, `ImportDialog` (preview, duplicate choice, writes to IndexedDB), `SaveLibraryDialog`. Library handles drag-and-drop. `AttachVideoButton` in Session Review links a clip again. The Stage falls back to Motion only when a non-demo record has no video.
+- `Modal` now renders through a portal to `<body>`. The `.fade-in` transform on page roots was trapping `position: fixed` overlays, which pushed modals off-screen on tall mobile pages.
+- Tests: `tests/jsonio.test.ts` covers round-trip, validation, older versions and duplicates. `scripts/screens-v4.mjs` covers the end-to-end browser flow.

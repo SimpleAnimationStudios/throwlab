@@ -97,3 +97,12 @@ See **ARCHITECTURE.md** for how the analysis works and for its limitations.
 * The `real-*` and `flow-*` screenshots use two Wikimedia Commons clips, which are **not** included in this repo:
   * "Throwing-slowmotion-man2013-stabilized.webm" by Nesnad, CC BY 4.0.
   * "Hyun-jin Ryu Pitching motion.webm" by Johnmaxmena2, CC BY-SA 4.0.
+
+## Save & load JSON
+
+- **Save JSON**: on a clip card (download icon) or in Session Review. **Save library** in the Library header lets you pick all clips or only some. Files are named `throwlab-<name>-<YYYY-MM-DD>.json`.
+- **Load JSON**: the button in the Library header, or drop a `.json` file onto the Library. A preview lists each session (name, role, fps, handedness, frames, phases) before you confirm. If a session is already in the library you choose **Keep both** (the copy gets "(imported)" added to its name), **Replace** (keeps any attached video), or **Skip**.
+- Files hold the landmarks for every frame, the phases, moments and events (v2 terminology), ball keyframes and track, metrics, and the session details. **Videos are never included.** A loaded session plays in Motion only mode. Use **Attach video** in Session Review to link the original clip again.
+- Format: `throwlab.library`, `schemaVersion: 3`, plus `appVersion`. Older `throwlab.session` exports (v2) still load. v1-analysis files are upgraded with the existing migration code. Comparison exports can't be imported, and the app says so.
+- Safety: the file is read with `JSON.parse` only, with a 100 MB limit and at most 500 sessions. Every field is type-checked and copied explicitly. Prototype keys are dropped, and thumbnails must be `data:image` URLs.
+- Browser check: `npx serve dist -l 4173 & node scripts/screens-v4.mjs`

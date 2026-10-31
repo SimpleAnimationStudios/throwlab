@@ -1,5 +1,6 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { confLabel } from '../lib/format';
 
 type Toast = { id: number; text: string; kind: 'ok' | 'err' | 'info' };
@@ -34,7 +35,8 @@ export function Modal({ title, icon, onClose, children, footer, wide }: { title:
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
   }, [onClose]);
-  return (
+  // Portal to <body>: ancestors with transform animations (.fade-in) would otherwise trap position:fixed.
+  return createPortal(
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true">
         <div className="modal-h">
@@ -45,7 +47,8 @@ export function Modal({ title, icon, onClose, children, footer, wide }: { title:
         <div className="modal-b">{children}</div>
         {footer && <div className="modal-f">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

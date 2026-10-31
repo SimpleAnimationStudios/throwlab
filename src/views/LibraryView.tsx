@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { ArrowRightLeft, Camera, Download, FlaskConical, GitCompareArrows, Pencil, Star, Trash2, Upload, Users, Video } from 'lucide-react';
 import { useState } from 'react';
 import { SessionKind, SessionRecord } from '../analysis/types';
@@ -6,6 +7,9 @@ import { Empty, Modal, Segmented, useToast } from '../components/ui';
 import { fmtDate } from '../lib/format';
 import { downloadBlob } from '../lib/video';
 import { exportSessionJSON } from '../lib/exporters';
+import { jsonFilename } from '../lib/jsonio';
+import { ImportDialog, LoadJsonButton, SaveLibraryDialog, useJsonImport } from '../components/JsonIO';
+import { FileJson, Save } from 'lucide-react';
 import { useStore } from '../store';
 
 export function LibraryView({ initialTab }: { initialTab?: SessionKind }) {
@@ -14,6 +18,10 @@ export function LibraryView({ initialTab }: { initialTab?: SessionKind }) {
   const [tab, setTab] = useState<SessionKind>(initialTab ?? 'session');
   const [renaming, setRenaming] = useState<SessionRecord | null>(null);
   const [deleting, setDeleting] = useState<SessionRecord | null>(null);
+  const [savingLib, setSavingLib] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const imp = useJsonImport();
+  const isFileDrag = (e: React.DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
   const mine = sessions.filter((s) => s.kind === 'session');
   const refs = sessions.filter((s) => s.kind === 'reference');
   const list = tab === 'session' ? mine : refs;
@@ -26,7 +34,11 @@ export function LibraryView({ initialTab }: { initialTab?: SessionKind }) {
   const tryDemo = async () => { await loadDemo(); toast('Demo data loaded — clearly marked as synthetic.'); };
 
   return (
-    <div className="fade-in">
+    <div className="fade-in"
+      onDragOver={(e) => { if (isFileDrag(e)) { e.preventDefault(); setDragging(true); } }}
+      onDragLeave={(e) => { if (e.currentTarget === e.target || !e.relatedTarget) setDragging(false); }}
+      onDrop={(e) => { if (!isFileDrag(e)) return; e.preventDefault(); setDragging(false); const f = e.dataTransfer.files[0]; if (f) imp.open(f); }}>
+      {dragging && createPortal(<div className="drop-zone" aria-hidden><div><FileJson size={26} />Drop a ThrowLab .json file to import</div></div>, document.body)}
       <section className="hero">
         <div className="card hero-main">
           <HeroArt />
@@ -71,6 +83,10 @@ export function LibraryView({ initialTab }: { initialTab?: SessionKind }) {
         ]} />
         <div className="sp" />
         {hasDemo && <span className="badge demo">Demo items are synthetic</span>}
+        <div className="row" style={{ gap: 6 }}>
+          <LoadJsonButton onFile={imp.open} />
+          <button className="btn sm" disabled={!sessions.some((s) => s.analysis)} onClick={() => setSavingLib(true)} title="Save all or selected clips to a JSON file"><Save size={14} />Save library</button>
+        </div>
       </div>
 
       {!loaded ? (
@@ -81,6 +97,7 @@ export function LibraryView({ initialTab }: { initialTab?: SessionKind }) {
             <Empty icon={<Video size={26} />} title="No throws yet" actions={<>
               <button className="btn primary" onClick={() => go({ name: 'capture', kind: 'session' })}><Camera size={16} />Record a throw</button>
               <button className="btn" onClick={() => go({ name: 'capture', kind: 'session' })}><Upload size={16} />Upload video</button>
+              <LoadJsonButton onFile={imp.open} className="btn" />
               {!hasDemo && <button className="btn ghost" onClick={tryDemo}><FlaskConical size={16} />Load demo data</button>}
             </>}>Record yourself throwing from the side, or upload a clip from your camera roll. Analysis runs entirely on this device.</Empty>
           ) : (
@@ -99,12 +116,14 @@ export function LibraryView({ initialTab }: { initialTab?: SessionKind }) {
               onCompare={() => go(s.kind === 'reference' ? { name: 'compare', b: s.id } : { name: 'compare', a: s.id })}
               onRename={() => setRenaming(s)}
               onMove={async () => { await save({ ...s, kind: s.kind === 'session' ? 'reference' : 'session' }); toast(s.kind === 'session' ? 'Moved to references' : 'Moved to my throws'); }}
-              onExport={() => downloadBlob(exportSessionJSON(s), `${slug(s.name)}.throwlab.json`)}
+              onExport={() => { downloadBlob(exportSessionJSON(s), jsonFilename(s.name)); toast('Saved JSON (video not included)'); }}
               onDelete={() => setDeleting(s)} />
           ))}
         </div>
       )}
 
+      {savingLib && <SaveLibraryDialog onClose={() => setSavingLib(false)} />}
+      {imp.pending && <ImportDialog file={imp.pending.file} parsed={imp.pending.parsed} onClose={imp.close} />}
       {renaming && <RenameModal s={renaming} onClose={() => setRenaming(null)} onSave={async (name, athlete) => { await save({ ...renaming, name, athlete }); setRenaming(null); }} />}
       {deleting && (
         <Modal title="Delete this clip?" onClose={() => setDeleting(null)} footer={<>
@@ -135,6 +154,7 @@ function SessionCard({ s, active, onOpen, onStar, onCompare, onRename, onMove, o
           {s.isDemo && <span className="badge demo">Demo</span>}
           {s.kind === 'reference' ? <span className="badge ref">Reference</span> : <span className="badge user">My throw</span>}
           {!a && <span className="badge mid">Needs analysis</span>}
+          {a && !s.video && !s.isDemo && <span className="badge">No video</span>}
         </div>
         {s.kind === 'reference' && (
           <button className={`btn icon sm active-ref ${active ? 'on' : ''}`} onClick={stop(onStar)} title={active ? 'Active reference' : 'Set as active reference'} aria-label="Set as active reference" style={active ? { color: 'var(--ref)', borderColor: 'rgba(255,159,67,.5)', background: 'rgba(255,159,67,.15)' } : undefined}>
@@ -159,7 +179,7 @@ function SessionCard({ s, active, onOpen, onStar, onCompare, onRename, onMove, o
           <div className="sp" />
           <button className="btn ghost icon sm" onClick={stop(onRename)} title="Rename" aria-label="Rename"><Pencil size={14} /></button>
           <button className="btn ghost icon sm" onClick={stop(onMove)} title={s.kind === 'session' ? 'Move to references' : 'Move to my throws'} aria-label="Move"><ArrowRightLeft size={14} /></button>
-          {a && <button className="btn ghost icon sm" onClick={stop(onExport)} title="Export JSON" aria-label="Export JSON"><Download size={14} /></button>}
+          {a && <button className="btn ghost icon sm" onClick={stop(onExport)} title="Save JSON" aria-label="Save JSON"><Download size={14} /></button>}
           <button className="btn ghost icon sm danger" onClick={stop(onDelete)} title="Delete" aria-label="Delete"><Trash2 size={14} /></button>
         </div>
       </div>

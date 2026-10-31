@@ -71,23 +71,17 @@ Hip–shoulder separation, Hip Drive, Shoulder Rotation and the kinematic sequen
 
 `src/analysis/migrate.ts` upgrades stored v1 sessions (old keys set/load/stride/rotation/acceleration/release/follow) the first time the library loads (`store.refresh`). Phases are **re-derived from the stored landmarks** with the stored handedness; ball keyframes, the auto track and ball colour are kept. Demo records are regenerated. A v1 analysis without landmarks is dropped so the UI offers "Analyze now". The upgraded record is written back to IndexedDB, so it runs once.
 
-## Ball path
+## Ball path (v5, `ANALYSIS_VERSION = 3`, `src/analysis/ballPath.ts`)
 
-* **In hand (≤ release):** wrist → index-knuckle direction, extended 15 %. This is a pose-based estimate and is drawn as such.
-* **Flight (> release):**
-  * Frames are down-scaled to 640 px.
-  * Three-frame differencing is followed by connected components inside a search window around a constant-velocity prediction.
-  * Candidates are scored on distance, colour similarity (when a seed colour is known), size, and a penalty for being near the wrist. An alpha-beta filter smooths the result.
-  * Tracking stops after 4 misses, and each point carries a confidence.
-* **Manual correction:**
-  * Tap the ball on any frame. Manual keyframes always win.
-  * Gaps of up to 8 frames between trusted points are interpolated and drawn dashed.
-  * *Re-track from last tap* restarts the tracker from your tap, using its colour.
-* **Metrics:**
-  * Release angle comes from a regression on the first ~150 ms of flight. If there is no flight, it falls back to the hand direction, and the source is shown.
-  * Release height is a fraction of body height.
-  * Rise after release and load-to-release path length are in torso units.
-  * Flight confidence is down-weighted when fewer than 8 flight points exist.
+**Definition.** The ball path is the throwing motion only: it starts at **Hands Break** (fallback: backstroke start, then max(motion start, release − 700 ms)) and ends **exactly at release** (an interpolated end point is added at the release time). Pre-throw movement (drop-back, step-up, shuffles) and post-release flight are not part of the path. This trimmed path is used everywhere: the stored `ballTrack`, the video overlay, the path plot, compare metrics, PNG/JSON exports and saved JSON.
+
+* **In hand:** wrist → index-knuckle direction extended 15 %, expressed relative to the hip midpoint and smoothed there, so whole-body translation (stepping up, camera pan) does not add jitter.
+* **Pixel refinement (when a ball colour is known from a tap):** colour blobs near the hand, gated by a constant-velocity prediction. Before release a blob more than 0.4 torso from the hand is rejected, so jerseys, gloves or other balls do not capture the track.
+* **Release reconciliation** (`reconcileRelease`): candidates are the peak of body-relative wrist speed and ball–hand separation (distance crosses a threshold, a free-flight line is fitted to the next detections and walked back to where the ball leaves it). Separation is used when its confidence ≥ 0.6 and it is within 160 ms of the wrist peak; otherwise wrist speed (confidence 0.8 if both agree within 2 frames, else 0.6). A manual **Mark release here** override always wins. The source and confidence are shown in Ball path and stored in `releaseInfo`.
+* **Post-release flight** is kept separately in `ballFlight` and drawn dimmed only when the *Show post-release flight* setting is on (default off). It is never used for metrics.
+* **Manual correction:** taps always win; gaps ≤ 8 frames are interpolated (dashed); re-track seeds from the last tap at or before release.
+* **Metrics:** release angle = path direction into release (no longer the launch angle), release height, path length hands break → release, path points, path confidence. Apex/rise after release was removed.
+* **Migration:** v2 sessions and v2 JSON are re-trimmed with `rebuildBall` on load (phases kept, a note added); v1 still re-derives everything.
 
 ## Comparison
 

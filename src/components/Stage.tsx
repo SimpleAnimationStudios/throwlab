@@ -33,6 +33,8 @@ export interface StageProps {
    * Ignored while editing the ball, since you need to see the ball to tap it.
    */
   motionOnly?: boolean;
+  /** Also draw stored post-release ball points (dimmed, dashed). Off by default. */
+  showFlight?: boolean;
 }
 
 export const Stage = forwardRef<StageHandle, StageProps>(function Stage(props, ref) {
@@ -132,6 +134,13 @@ export const Stage = forwardRef<StageHandle, StageProps>(function Stage(props, r
       }
       if (lm && p.overlays.angles) drawAngles(ctx, lm, r, a.handedness, a.width / a.height, mo ? 1.25 : 1);
       if (p.overlays.ball) drawBallTrail(ctx, a.ball, t, r, { color: p.trailColor ?? '#c8ff3d', ghost: true, scale: sc });
+      if (p.overlays.ball && p.showFlight && a.ballFlight && a.ballFlight.length > 1) {
+        const last = a.ball[a.ball.length - 1];
+        const fl = last ? [{ ...last, source: 'interp' as const }, ...a.ballFlight] : a.ballFlight;
+        ctx.save(); ctx.globalAlpha = 0.55;
+        drawBallTrail(ctx, fl, t, r, { color: '#9aa4b2', ghost: false, marker: t > a.events.release, scale: sc });
+        ctx.restore();
+      }
       if (p.editBall) {
         ctx.strokeStyle = 'rgba(200,255,61,0.6)'; ctx.setLineDash([6, 6]); ctx.lineWidth = 1.5;
         ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2); ctx.setLineDash([]);

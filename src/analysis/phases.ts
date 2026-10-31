@@ -169,8 +169,12 @@ export function detectPhases(frames: PoseFrame[], meta: VideoMeta, forcedHand?: 
   const BA = right ? ra : la; // back ankle
   const wristSpeed = right ? rwSpeed : lwSpeed;
 
-  // --- Release: peak throwing-hand speed.
-  let R = argMax(wristSpeed);
+  // --- Release: peak throwing-hand speed RELATIVE TO THE BODY (hip midpoint), so stepping up into the throw,
+  // drifting in the pocket or a camera pan cannot shift the peak.
+  const hipMid: Series = { x: lh.x.map((x, i) => (x + rh.x[i]) / 2), y: lh.y.map((y, i) => (y + rh.y[i]) / 2), z: lh.z.map((z, i) => (z + rh.z[i]) / 2), v: lh.v.map((v, i) => Math.min(v, rh.v[i])) };
+  const relW: Series = { x: W.x.map((x, i) => x - (Number.isFinite(hipMid.x[i]) ? hipMid.x[i] : 0)), y: W.y.map((y, i) => y - (Number.isFinite(hipMid.y[i]) ? hipMid.y[i] : 0)), z: W.z, v: W.v };
+  const relSpeed = speedOf(relW, ts, torsoLen);
+  let R = argMax(relSpeed.map((v, i) => (Number.isFinite(v) ? v : wristSpeed[i])));
   const peakWristSpeed = wristSpeed[R];
   const prominence = peakWristSpeed / (median(wristSpeed) || 1e-6);
   if (peakWristSpeed < 2.5) notes.push('Hand speed is low — this may not be a full throw, or the arm is occluded.');

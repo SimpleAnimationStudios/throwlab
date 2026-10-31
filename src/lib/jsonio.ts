@@ -10,6 +10,7 @@
  * field is type-checked and copied explicitly (unknown keys are dropped).
  */
 import { migrateRecord } from '../analysis/migrate';
+import { rebuildBall } from '../analysis/analyze';
 import { ANALYSIS_VERSION, Analysis, Landmark, SessionKind, SessionRecord } from '../analysis/types';
 
 export const SCHEMA_VERSION = 3;
@@ -125,6 +126,15 @@ function parseAnalysis(raw: unknown, where: string): Analysis {
     ball: parseBall(raw.ball, `${where}: ball`),
     ballAuto: parseBall(raw.ballAuto, `${where}: ballAuto`),
     ballManual: parseBall(raw.ballManual, `${where}: ballManual`),
+    ballFlight: parseBall(raw.ballFlight, `${where}: ballFlight`),
+    ballPathStart: fin(raw.ballPathStart) ? raw.ballPathStart : undefined,
+    releaseOverride: fin(raw.releaseOverride) ? raw.releaseOverride : null,
+    ballSeparation: isObj(raw.ballSeparation) && fin(raw.ballSeparation.t) && fin(raw.ballSeparation.conf)
+      ? { t: raw.ballSeparation.t, conf: Math.max(0, Math.min(1, raw.ballSeparation.conf)) } : null,
+    releaseInfo: isObj(raw.releaseInfo) && fin(raw.releaseInfo.wristT) && fin(raw.releaseInfo.t)
+      ? { t: raw.releaseInfo.t, wristT: raw.releaseInfo.wristT, source: ['wrist-speed', 'ball-separation', 'manual'].includes(raw.releaseInfo.source as string) ? raw.releaseInfo.source : 'wrist-speed',
+          confidence: fin(raw.releaseInfo.confidence) ? raw.releaseInfo.confidence : 0.5, separationT: fin(raw.releaseInfo.separationT) ? raw.releaseInfo.separationT : null,
+          separationConf: fin(raw.releaseInfo.separationConf) ? raw.releaseInfo.separationConf : 0 } : undefined,
     wristSpeed: Array.isArray(raw.wristSpeed) ? raw.wristSpeed.map((x) => (fin(x) ? x : 0)) : [],
     notes: Array.isArray(raw.notes) ? raw.notes.filter((n) => typeof n === 'string').map((n) => (n as string).slice(0, 500)) : [],
   } as Analysis;
@@ -180,12 +190,17 @@ export function parseThrowLabJSON(text: string, byteSize = text.length): ParsedF
   if (entries.length > MAX_SESSIONS) throw new ImportError(`Too many sessions in one file (${entries.length}; limit ${MAX_SESSIONS}).`);
   const sessions = entries.map((e, i) => {
     const rec = parseEntry(e, i);
-    if ((rec.analysis!.version ?? 1) < ANALYSIS_VERSION) {
+    const ver = rec.analysis!.version ?? 1;
+    if (ver < ANALYSIS_VERSION) {
       const m = migrateRecord(rec);
       if (m.dropped || !m.record.analysis) throw new ImportError(`“${rec.name}” uses an old analysis format that can’t be upgraded.`);
-      warnings.push(`“${rec.name}” was saved with the old phase model and was upgraded (phases re-detected from landmarks).`);
+      warnings.push(ver < 2
+        ? `“${rec.name}” was saved with the old phase model and was upgraded (phases re-detected from landmarks).`
+        : `“${rec.name}” was upgraded: its ball path was re-trimmed to end at release.`);
       return m.record;
     }
+    // Current version: recompute the trimmed path from the stored inputs (validated above) so it is always consistent.
+    rebuildBall(rec.analysis!);
     return rec;
   });
   return { sessions, source, warnings };

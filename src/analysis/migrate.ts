@@ -3,7 +3,7 @@
  * to the v2 model (3 overlapping lanes + Upper 90 moment). Phases are re-derived from the stored
  * pose landmarks — nothing is guessed from the old phase boundaries.
  */
-import { buildAnalysis } from './analyze';
+import { buildAnalysis, rebuildBall } from './analyze';
 import { ANALYSIS_VERSION, Analysis, SessionRecord } from './types';
 
 export interface MigrationResult { record: SessionRecord; changed: boolean; dropped?: boolean }
@@ -15,6 +15,18 @@ export function needsMigration(r: SessionRecord): boolean {
 /** Re-run detection on stored landmarks; keep the user's ball keyframes, auto track, colour and handedness. */
 export function migrateAnalysis(old: Analysis): Analysis | null {
   if (!old.frames?.length) return null;
+  if ((old.version ?? 1) >= 2) {
+    // v2 → v3: keep phases/events; re-trim the ball path to hands break → release using the STORED release time
+    // (taken as the wrist-speed release). Old post-release auto points move to ballFlight.
+    const a: Analysis = { ...old, events: { ...old.events }, phases: old.phases.map((p) => ({ ...p })), notes: [...(old.notes ?? [])], ballAuto: old.ballAuto ?? [], ballManual: old.ballManual ?? [] };
+    if (old.ball?.length && old.ball.every((p) => p.source === 'synthetic') && !a.ballAuto.length) a.ballAuto = old.ball;
+    a.releaseInfo = undefined;
+    a.ballSeparation = null;
+    a.version = ANALYSIS_VERSION;
+    rebuildBall(a);
+    a.notes.push('Upgraded to v3 — ball path re-trimmed to hands break → release (stored release time kept).');
+    return a;
+  }
   const meta = { width: old.width, height: old.height, fps: old.fps };
   const synthetic = old.ball?.length && old.ball.every((p) => p.source === 'synthetic') ? old.ball : undefined;
   const a = buildAnalysis(old.frames, meta, {

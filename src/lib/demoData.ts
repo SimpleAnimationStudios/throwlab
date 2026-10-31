@@ -1,15 +1,16 @@
 import { buildAnalysis } from '../analysis/analyze';
-import { DEMO_ATHLETE, DEMO_REFERENCE, generateDemoThrow } from '../analysis/demo';
+import { DEMO_ATHLETE, DEMO_REFERENCE, DEMO_STEPUP, generateDemoThrow } from '../analysis/demo';
 import { SessionRecord } from '../analysis/types';
 import { renderThumb } from './thumbs';
 
-export const DEMO_IDS = { athlete: 'demo-athlete', reference: 'demo-reference' };
+export const DEMO_IDS = { athlete: 'demo-athlete', reference: 'demo-reference', stepUp: 'demo-stepup' };
 
 /** Build the two synthetic demo records (clearly flagged isDemo). Analysis runs through the real pipeline. */
 export function createDemoRecords(): SessionRecord[] {
   const out: SessionRecord[] = [];
   const defs = [
     { id: DEMO_IDS.athlete, name: 'Demo · My throw (synthetic)', kind: 'session' as const, params: DEMO_ATHLETE, athlete: 'Demo athlete', color: '#3de0ff' },
+    { id: DEMO_IDS.stepUp, name: 'Demo · Step-up throw (synthetic)', kind: 'session' as const, params: DEMO_STEPUP, athlete: 'Demo step-up QB', color: '#3de0ff' },
     { id: DEMO_IDS.reference, name: 'Demo · Quick-release reference (synthetic)', kind: 'reference' as const, params: DEMO_REFERENCE, athlete: 'Demo reference QB', color: '#ff9f43' },
   ];
   defs.forEach((d, k) => {

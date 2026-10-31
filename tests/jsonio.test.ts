@@ -1,5 +1,6 @@
+import { ANALYSIS_VERSION } from '../src/analysis/types';
 import { describe, expect, it } from 'vitest';
-import { buildAnalysis } from '../src/analysis/analyze';
+import { buildAnalysis, rebuildBall } from '../src/analysis/analyze';
 import { DEMO_ATHLETE, DEMO_REFERENCE, generateDemoThrow } from '../src/analysis/demo';
 import { compareAnalyses } from '../src/analysis/compare';
 import { Analysis, SessionRecord } from '../src/analysis/types';
@@ -9,6 +10,7 @@ function rec(id: string, kind: 'session' | 'reference' = 'session', p = DEMO_ATH
   const c = generateDemoThrow(p);
   const analysis = buildAnalysis(c.frames, c.meta, { syntheticBall: c.ball, handedness: 'right' });
   analysis.ballManual = [{ t: 1700, x: 0.7, y: 0.3, conf: 1, source: 'manual' }];
+  rebuildBall(analysis); // edits always go through rebuildBall in the app
   return { id, name: `Throw ${id}`, kind, createdAt: Date.parse('2026-10-30T12:00:00Z'), athlete: 'QB', analysis, opts: { fps: 'auto', model: 'full', hand: 'auto' } };
 }
 const text = (o: unknown) => JSON.stringify(o);
@@ -92,7 +94,7 @@ describe('older exports', () => {
         frames: a.frames.map((f: any) => ({ t: f.t, lm: f.lm ? f.lm.map((l: any) => [l.x, l.y, l.z, l.v]) : null })) } };
     const out = parseThrowLabJSON(text(v1));
     const m = out.sessions[0].analysis as Analysis;
-    expect(m.version).toBe(2);
+    expect(m.version).toBe(ANALYSIS_VERSION);
     expect(m.phases.some((p) => p.key === 'frontStride')).toBe(true);
     expect(m.ballManual).toEqual(a.ballManual);
     expect(out.warnings[0]).toMatch(/upgraded/);

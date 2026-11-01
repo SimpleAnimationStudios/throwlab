@@ -141,3 +141,41 @@ The Compare ball path card has a view switcher (remembered in settings):
 - **Timing**: distance along path (or speed) vs time, plus x(t) and y(t), aligned on the compare sync event, on the path start, or true clip time. Markers: start, hands break, front-foot plant, max layback, release. Start→release durations and the difference in ms are shown.
 - **Animated**: both ball dots move along their paths in real time, driven by the compare master clock (follows the videos and the sync mode), with trails, play/pause/restart, speed and per-ball time readouts.
 Units are torso lengths of each thrower, so different resolutions/framing compare. Path metrics (deviation, shape, largest gap) keep their release-aligned definitions and are labelled as such. Screenshot script: `scripts/screens-v9.mjs`.
+
+## Body-relative ball path and background figure (v10)
+
+Every ball path graph (single session and all five compare views) can show the ball **relative to a fixed point on the thrower**, divided by a body length, so throws from different QBs, cameras, zooms, step-ups and pans plot at the same scale and overlap on the body.
+
+    rel(t) = mirror((ball(t) − anchor(t)) / scale)      +x toward target, +y up
+
+* **Path coordinates:** Body-relative (default) / Camera (raw, the pre-v10 definition: origin at the path start, torso units).
+* **Reference point:** Head center (default, mean of both ears + nose) / Throwing-side ear / Nose / Throwing shoulder / Shoulder center / Hip center. The anchor is median+mean smoothed over ±2 frames and held over frames where the pose is lost.
+* **Scale:** Torso length (default, shoulder center → hip center) / Shoulder width / Arm length / Head size. One robust (median) value per clip, so the unit never "breathes".
+* **Background figure:** Off / Your throw / Reference / Both, at **Pose moment** Release (default) / Hands break / Path start / Max layback / Follow playhead. The Animated view always follows the playhead. The figure uses exactly the same transform as the path (same anchor, scale, time and mirroring). Missing pose → figure hidden.
+* **Distance rings** at 0.5 / 1 / 1.5 scale units around the reference point (optional).
+* **Readouts:** release point relative to the reference point ("0.45 torso below and 0.10 ahead of head center") for each throw and the difference, body-relative path length and highest ball point. The older release-aligned metrics (path deviation, shape difference) are kept and labelled as before. Comparison JSON export gains an optional `bodyRelative` block (head center / torso).
+* Settings persist in localStorage; nothing in the analysis or saved JSON changed, so old sessions load unchanged and are re-derived on the fly.
+
+### Why head center + torso length (measured)
+
+Per-frame anchor jitter (mean second difference, in torso lengths per frame², lower = steadier) and scale stability (robust CV) from the app's own MediaPipe output on the two test clips (`scripts/anchorJitter.ts`):
+
+| Anchor | slow-mo throw | pitch |
+|---|---|---|
+| Head center | 0.0112 | **0.0186** |
+| Throwing-side ear | 0.0107 | 0.0212 |
+| Nose | 0.0165 | 0.0263 |
+| Throwing shoulder | 0.0136 | 0.0384 |
+| Shoulder center | 0.0078 | 0.0224 |
+| Hip center | **0.0056** | 0.0235 |
+
+| Scale | slow-mo throw | pitch |
+|---|---|---|
+| Torso length | **6.5 %** (100 % visible) | **8.1 %** |
+| Shoulder width | 68 % (collapses side-on) | 29 % |
+| Arm length | 3.4 % but only 40 % of frames visible | 21 % |
+| Head size | 15.9 % | 9.8 % |
+
+Head center is the steadiest *upper-body* point on the faster clip, averages three landmarks (robust to one ear being hidden side-on), and is where QB coaching cues live ("ball at the ear", release above/ahead of the head). Hips are steadier on the slow clip but far from the arm, so the arm path would include trunk tilt. Torso length is the steadiest, always-visible body unit; shoulder width shrinks to nothing when the QB turns side-on.
+
+Not validated on real QB clips, Safari or phones; side-on vs behind-the-QB camera views have not been compared.

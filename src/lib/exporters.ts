@@ -1,3 +1,4 @@
+import { DEFAULT_BODY, bodyPath, releaseDiff, releaseReadout } from '../analysis/bodyFrame';
 import { buildLibraryFile, toBlob } from './jsonio';
 import { Comparison, NormPoint } from '../analysis/compare';
 import { nearestIndex } from '../analysis/signal';
@@ -24,6 +25,15 @@ export function exportComparisonJSON(a: SessionRecord, b: SessionRecord, c: Comp
     alignment: 'Clips aligned on release; ball paths in torso lengths relative to release point (+x toward target, +y up).',
     phaseDeltas: c.phases, overlaps: c.overlaps, upper90RelRelease: c.upper90, metrics: c.metrics, pathDeviation: c.path, insights: c.insights,
     pathAthlete: c.pathA, pathReference: c.pathB,
+    bodyRelative: (() => {
+      if (!a.analysis || !b.analysis) return null;
+      const bo = DEFAULT_BODY;
+      const pa = bodyPath(a.analysis, bo), pb = bodyPath(b.analysis, bo);
+      const ra = releaseReadout(pa, a.analysis, bo), rb = releaseReadout(pb, b.analysis, bo);
+      return { note: 'Ball path relative to head center (mean of ears + nose, smoothed per frame), in each thrower\'s torso lengths; +x toward target, +y up. Optional field (v2.1).',
+        anchor: bo.anchor, scale: bo.scale, releaseAthlete: ra, releaseReference: rb, releaseDiff: releaseDiff(ra, rb),
+        pathAthlete: pa.map((q) => ({ t: q.t, x: +q.x.toFixed(4), y: +q.y.toFixed(4) })), pathReference: pb.map((q) => ({ t: q.t, x: +q.x.toFixed(4), y: +q.y.toFixed(4) })) };
+    })(),
   };
   return new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
 }

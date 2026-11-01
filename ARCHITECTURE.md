@@ -203,3 +203,7 @@ start/end and Upper 90 relative to the sync anchors for the timing table. Tests:
 
 ## Compare ball path views (v9) — `src/analysis/pathViews.ts`, `src/components/ComparePathViews.tsx`
 Pure helpers: `normalizeFull` (torso-normalized full path, origin at start or release, optional flight), `buildSeries` (cumulative distance, x, y, speed vs t), `alignShift` (sync event / start / none), `startToRelease`, `durationDiff`, `pathMarkers`, `sampleAt`, `dotAt` (moving dot with before/after holds), `pathBounds`. Settings: `comparePathView`, `compareTimeAlign`, `compareTimingMetric`, `comparePathFlight`. The Animated view reuses the compare `useClock` and `clipTimes`, so it shares the video transport. Tests: `tests/pathViews.test.ts`.
+
+## Body frame (v10)
+
+`src/analysis/bodyFrame.ts` holds the body-relative transform. `bodyFrame(analysis, {anchor, scale})` builds a smoothed, hold-last anchor track and one median scale per clip; `toBody(bf, x, y, t)` is the single transform used by both `bodyPath` (ball) and `figureAt` (stick figure). `cameraFrame` expresses the old camera/torso normalization (`normalizeFull`) through the same API so the figure also works in Camera mode. `SpacePlot` (`src/components/SpacePlot.tsx`) draws paths, figures and rings; `BodyControls` holds the shared controls (settings: `pathCoords`, `pathAnchor`, `pathScale`, `pathFigure`, `pathFigureMoment`, `pathRings`). Tests: `tests/bodyFrame.test.ts`.

@@ -1,5 +1,6 @@
 import type { PathView, TimeAlign, TimingMetric } from '../analysis/pathViews';
 import { isPathView, isTimeAlign } from '../analysis/pathViews';
+import { isAnchor, isFigureMode, isFigureMoment, isScale, type AnchorKey, type FigureMode, type FigureMoment, type PathCoords, type ScaleKey } from '../analysis/bodyFrame';
 import type { PairSync, SyncEvent, SyncMode } from './compareSync';
 
 export interface Settings {
@@ -22,6 +23,15 @@ export interface Settings {
   compareTimingMetric: TimingMetric;
   /** Full-motion views: draw post-release flight dimmed. */
   comparePathFlight: boolean;
+  /** Ball path graphs: body-relative (default) or raw camera coordinates. */
+  pathCoords: PathCoords;
+  pathAnchor: AnchorKey;
+  pathScale: ScaleKey;
+  /** Faint stick figure behind the path graphs. */
+  pathFigure: FigureMode;
+  pathFigureMoment: FigureMoment;
+  /** Faint distance rings (0.5 / 1 / 1.5 scale units) around the reference point. */
+  pathRings: boolean;
 }
 
 const KEY = 'throwlab.settings.v1';
@@ -39,6 +49,12 @@ const DEFAULTS: Settings = {
   compareTimeAlign: 'sync',
   compareTimingMetric: 'distance',
   comparePathFlight: false,
+  pathCoords: 'body',
+  pathAnchor: 'head',
+  pathScale: 'torso',
+  pathFigure: 'both',
+  pathFigureMoment: 'release',
+  pathRings: true,
 };
 
 export function loadSettings(): Settings {
@@ -53,7 +69,13 @@ export function loadSettings(): Settings {
       comparePathView: isPathView(s.comparePathView) ? s.comparePathView : 'release',
       compareTimeAlign: isTimeAlign(s.compareTimeAlign) ? s.compareTimeAlign : 'sync',
       compareTimingMetric: s.compareTimingMetric === 'speed' ? 'speed' : 'distance',
-      comparePathFlight: s.comparePathFlight === true, overlays: { ...DEFAULTS.overlays, ...(s.overlays || {}) } };
+      comparePathFlight: s.comparePathFlight === true,
+      pathCoords: s.pathCoords === 'camera' ? 'camera' : 'body',
+      pathAnchor: isAnchor(s.pathAnchor) ? s.pathAnchor : 'head',
+      pathScale: isScale(s.pathScale) ? s.pathScale : 'torso',
+      pathFigure: isFigureMode(s.pathFigure) ? s.pathFigure : 'both',
+      pathFigureMoment: isFigureMoment(s.pathFigureMoment) ? s.pathFigureMoment : 'release',
+      pathRings: s.pathRings !== false, overlays: { ...DEFAULTS.overlays, ...(s.overlays || {}) } };
   } catch {
     return DEFAULTS;
   }

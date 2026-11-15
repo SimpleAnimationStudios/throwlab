@@ -47,6 +47,7 @@ export function HelpPanel({ onClose, welcome }: { onClose: () => void; welcome?:
               </div>
             ))}
             <div className="muted" style={{ fontSize: 13 }}><b style={{ color: 'var(--text)' }}>Marker lines:</b> Release (solid, the compare sync point), Front-Foot Plant (dashed), Max Layback (dotted). Tap any (i) on the timeline or open the <b>Glossary</b> (G) for cues, faults and detection limits.</div>
+            <div className="muted" style={{ fontSize: 13, marginTop: 6 }}><b style={{ color: 'var(--text)' }}>Compare ball path views:</b> Release-aligned (paths meet at release), Full motion (each whole path from a shared start), Side by side (same scale), Timing (distance, speed, x(t), y(t) against time, aligned on the sync event, on the start, or true duration, with event markers and start→release durations) and Animated (both balls move in real time with the video playhead, so you see who releases first). The choice is remembered.</div>
           </div>
         )}
         {tab === 'keys' && (

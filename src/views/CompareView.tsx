@@ -4,7 +4,7 @@ import { compareAnalyses } from '../analysis/compare';
 import { LANES, MOMENT_META, PHASE_META, SessionRecord } from '../analysis/types';
 import { InfoButton } from '../components/Glossary';
 import { OverlayToggles } from '../components/OverlayToggles';
-import { PathPlot } from '../components/PathPlot';
+import { ComparePathViews } from '../components/ComparePathViews';
 import { Stage, StageHandle } from '../components/Stage';
 import { Timeline } from '../components/Timeline';
 import { Transport } from '../components/Transport';
@@ -248,16 +248,22 @@ function CompareInner({ A, B, all }: { A: SessionRecord; B: SessionRecord; all: 
 
       <div className="cmp-layout">
         <div className="card">
-          <div className="card-h"><h3>Ball path · release-aligned</h3><span className="row" style={{ gap: 6 }}><ConfBadge c={a.ballMetrics.flightConfidence} prefix="You " /><ConfBadge c={b.ballMetrics.flightConfidence} prefix="Ref " /></span></div>
+          <div className="card-h"><h3>Ball path</h3><span className="row" style={{ gap: 6 }}><ConfBadge c={a.ballMetrics.flightConfidence} prefix="You " /><ConfBadge c={b.ballMetrics.flightConfidence} prefix="Ref " /></span></div>
           <div className="card-b">
-            <PathPlot id="cmp" paths={[{ points: cmp.pathB, color: REF, label: B.name }, { points: cmp.pathA, color: USER, label: A.name }]} tr={ct.a.t - relA} height={300} />
+            <ComparePathViews A={{ an: a, name: A.name, color: USER, t: ct.a.t }} B={{ an: b, name: B.name, color: REF, t: ct.b.t }} relPathA={cmp.pathA} relPathB={cmp.pathB}
+              view={settings.comparePathView} onView={(v) => setSettings({ comparePathView: v })}
+              align={settings.compareTimeAlign} onAlign={(v) => setSettings({ compareTimeAlign: v })}
+              metric={settings.compareTimingMetric} onMetric={(v) => setSettings({ compareTimingMetric: v })}
+              flight={settings.comparePathFlight} onFlight={(v) => setSettings({ comparePathFlight: v })}
+              syncEvent={auto.used} independent={mode === 'independent'} clock={clock} />
             <div className="legend" style={{ marginTop: 8 }}>
               <span><i style={{ background: USER }} />{A.name}</span><span><i style={{ background: REF }} />{B.name}</span>
               <span className="faint">body-relative · 1 grid = 1 torso length · target to the right</span>
             </div>
+            <div className="faint" style={{ fontSize: 11, marginTop: 10 }}>Path metrics below are release-aligned (unchanged definitions).</div>
             <div className="metric-grid" style={{ marginTop: 12 }}>
-              <PM k="Path deviation (time-synced)" v={cmp.path.timeRms} />
-              <PM k="Shape difference" v={cmp.path.shapeRms} />
+              <PM k="Path deviation (release-aligned, time-synced)" v={cmp.path.timeRms} />
+              <PM k="Shape difference (release-aligned)" v={cmp.path.shapeRms} />
               <PM k="Largest gap" v={cmp.path.maxGap} s={cmp.path.maxGapAt != null ? `at ${fmtSigned(cmp.path.maxGapAt)} ms` : undefined} />
               <div className="metric"><div className="k">Release angle Δ</div><div className="v">{fmtSigned(cmp.metrics.find((m) => m.key === 'relAngle')?.delta ?? null, 1)}<small>°</small></div></div>
             </div>

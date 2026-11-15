@@ -11,6 +11,7 @@
  */
 import { migrateRecord } from '../analysis/migrate';
 import { rebuildBall } from '../analysis/analyze';
+import { parseManualTiming, withTiming } from '../analysis/timing';
 import { ANALYSIS_VERSION, Analysis, Landmark, SessionKind, SessionRecord } from '../analysis/types';
 
 export const SCHEMA_VERSION = 3;
@@ -27,7 +28,7 @@ function stripAnalysis(a: Analysis) {
 }
 
 export function sessionEntry(s: SessionRecord) {
-  const a = s.analysis;
+  const a = withTiming(s.analysis);
   return {
     id: s.id, name: s.name, kind: s.kind, athlete: s.athlete ?? null, notes: s.notes ?? null, isDemo: !!s.isDemo,
     createdAt: new Date(s.createdAt).toISOString(),
@@ -39,7 +40,8 @@ export function sessionEntry(s: SessionRecord) {
       plantToReleaseMs: a.events.footPlant != null ? a.events.release - a.events.footPlant : null,
       ballMetrics: a.ballMetrics, peakWristSpeed: a.peakWristSpeed, maxSeparationDeg: a.maxSeparationDeg, kinematic: a.kinematic,
     } : null,
-    analysis: a ? stripAnalysis(a) : null,
+    // Store the RAW analysis (auto phases + manualTiming), not the effective view.
+    analysis: s.analysis ? stripAnalysis(s.analysis) : null,
   };
 }
 
@@ -131,6 +133,8 @@ function parseAnalysis(raw: unknown, where: string): Analysis {
     releaseOverride: fin(raw.releaseOverride) ? raw.releaseOverride : null,
     pathStartMode: raw.pathStartMode === 'handsBreak' ? 'handsBreak' : 'ballInHands',
     pathStartOverride: fin(raw.pathStartOverride) ? raw.pathStartOverride : null,
+    // v11 Sequence Map (optional): validated field by field; absent / invalid → auto timings.
+    manualTiming: parseManualTiming(raw.manualTiming, raw.durationMs as number),
     ...(['off', 'low', 'medium', 'high'].includes(raw.pathSmoothing as string) ? { pathSmoothing: raw.pathSmoothing } : {}),
     ballSeparation: isObj(raw.ballSeparation) && fin(raw.ballSeparation.t) && fin(raw.ballSeparation.conf)
       ? { t: raw.ballSeparation.t, conf: Math.max(0, Math.min(1, raw.ballSeparation.conf)) } : null,

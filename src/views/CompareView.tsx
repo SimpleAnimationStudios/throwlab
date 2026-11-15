@@ -1,6 +1,7 @@
 import { AlertTriangle, Crosshair, Hand, PlaySquare, Wand2, ArrowLeftRight, Columns2, Download, GitCompareArrows, ImageDown, Layers, Lightbulb, Plus, Sparkles, Star } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { compareAnalyses } from '../analysis/compare';
+import { viewRecord } from '../analysis/timing';
 import { LANES, MOMENT_META, PHASE_META, SessionRecord } from '../analysis/types';
 import { InfoButton } from '../components/Glossary';
 import { OverlayToggles } from '../components/OverlayToggles';
@@ -50,7 +51,8 @@ export function CompareView({ a, b }: { a?: string; b?: string }) {
       </div>
     );
   }
-  return <CompareInner key={`${A.id}|${B.id}`} A={A} B={B} all={analyzed} />;
+  // Manual Sequence Map timings replace the detected ones everywhere in Compare (sync, lanes, deltas, exports).
+  return <CompareInner key={`${A.id}|${B.id}`} A={viewRecord(A)} B={viewRecord(B)} all={analyzed} />;
 }
 
 function CompareInner({ A, B, all }: { A: SessionRecord; B: SessionRecord; all: SessionRecord[] }) {

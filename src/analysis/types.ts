@@ -1,6 +1,7 @@
 /** Core data model shared by the analysis modules and the UI. All times are in milliseconds. */
 import type { PathSmoothing } from './smoothPath';
 import type { PathStartInfo, PathStartMode, ReleaseInfo } from './ballPath';
+import type { ManualTiming } from './timing';
 
 /** A single pose landmark in normalized image coordinates (0..1), MediaPipe convention. */
 export interface Landmark {
@@ -57,6 +58,8 @@ export interface Phase {
   approx?: boolean;
   /** Extra detail, e.g. whether the shoulder coil was seen. */
   note?: string;
+  /** Set by hand on the Sequence Map (effective timing only; never stored in `phases`). */
+  manual?: boolean;
 }
 
 export interface Moment {
@@ -70,6 +73,8 @@ export interface Moment {
   elbowAngleDeg?: number | null;
   /** Elbow height relative to the throwing shoulder in torso lengths (+ = above). */
   elbowHeight?: number | null;
+  /** Set by hand on the Sequence Map (effective timing only). */
+  manual?: boolean;
 }
 
 /**
@@ -166,6 +171,11 @@ export interface Analysis {
   pathSmoothing?: PathSmoothing;
   /** v5: the unsmoothed merged path (start → release), kept for reference / research. Derived; recomputed on load. */
   ballRaw?: BallPoint[];
+  /**
+   * v11 (optional, no version bump): the user's manual Sequence Map timings, layered over the auto-detected
+   * phases / moments / events by analysis/timing.ts. Release and path start use releaseOverride / pathStartOverride.
+   */
+  manualTiming?: ManualTiming;
   /** User-placed keyframes. */
   ballManual: BallPoint[];
   /** Optional ball colour sampled from a user tap. */

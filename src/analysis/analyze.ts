@@ -71,7 +71,9 @@ export function rebuildBall(a: Analysis): Analysis {
   applyRelease(a, info.t);
   a.releaseInfo = info;
   const rel = info.t;
-  const bs = a.phases.find((p) => p.key === 'backstroke');
+  // A manual Backstroke (Sequence Map) wins over the detected one; a removed one falls back to hands break / auto.
+  const mbs = a.manualTiming?.phases?.backstroke;
+  const bs = mbs ?? a.phases.find((p) => p.key === 'backstroke');
   const ps = pathStartInfo(a.frames, a.events, { hand: a.handedness, torsoLen: a.torsoLen, aspect: (a.width || 16) / (a.height || 9), backstrokeStart: bs?.start ?? null, mode: a.pathStartMode ?? 'ballInHands', override: a.pathStartOverride });
   const start = ps.t;
   a.ballPathStart = start;

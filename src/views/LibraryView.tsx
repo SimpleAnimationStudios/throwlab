@@ -3,6 +3,7 @@ import { ArrowRightLeft, Camera, Download, FlaskConical, GitCompareArrows, Penci
 import { useState } from 'react';
 import { SessionKind, SessionRecord } from '../analysis/types';
 import { MiniLanes } from '../components/Timeline';
+import { withTiming } from '../analysis/timing';
 import { Empty, Modal, Segmented, useToast } from '../components/ui';
 import { fmtDate } from '../lib/format';
 import { downloadBlob } from '../lib/video';
@@ -28,7 +29,7 @@ export function LibraryView({ initialTab }: { initialTab?: SessionKind }) {
   const hasDemo = sessions.some((s) => s.isDemo);
   const activeRef = refs.find((r) => r.id === settings.activeReferenceId);
   const analyzed = mine.filter((s) => s.analysis);
-  const plants = analyzed.map((s) => s.analysis!.events).filter((e) => e.footPlant != null).map((e) => e.release - e.footPlant!);
+  const plants = analyzed.map((s) => withTiming(s.analysis!).events).filter((e) => e.footPlant != null).map((e) => e.release - e.footPlant!);
   const bestPlant = plants.length ? Math.min(...plants) : null;
 
   const tryDemo = async () => { await loadDemo(); toast('Demo data loaded — clearly marked as synthetic.'); };
@@ -142,7 +143,7 @@ export const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').r
 function SessionCard({ s, active, onOpen, onStar, onCompare, onRename, onMove, onExport, onDelete }: {
   s: SessionRecord; active: boolean; onOpen: () => void; onStar: () => void; onCompare: () => void; onRename: () => void; onMove: () => void; onExport: () => void; onDelete: () => void;
 }) {
-  const a = s.analysis;
+  const a = withTiming(s.analysis);
   const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn(); };
   const r0 = a && a.phases.length ? Math.min(...a.phases.map((p) => p.start)) : 0;
   const r1 = a ? Math.max(a.events.release + 120, ...a.phases.map((p) => p.end)) : 1;

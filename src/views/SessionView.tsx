@@ -8,6 +8,9 @@ import { Analysis, BallPoint, EVENT_META, Handedness, PHASE_META, PHASE_ORDER, S
 import { InfoButton } from '../components/Glossary';
 import { OverlayToggles } from '../components/OverlayToggles';
 import { PathPlot } from '../components/PathPlot';
+import { SpacePlot } from '../components/SpacePlot';
+import { BodyControls } from '../components/BodyControls';
+import { bodyFrame, bodyPath, cameraFrame, describeRelease, figureAt, momentT, normalizeCameraFull, releaseReadout, scaleUnit } from '../analysis/bodyFrame';
 import { PhaseTable } from '../components/PhaseTable';
 import { Stage, StageHandle } from '../components/Stage';
 import { Timeline } from '../components/Timeline';
@@ -238,7 +241,21 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
               <div className="card">
                 <div className="card-h"><h3>Ball path</h3><ConfBadge c={flightConf} prefix="Path: " /></div>
                 <div className="card-b col">
-                  <PathPlot paths={[{ points: path, color: accent, label: rec.name }]} tr={clock.time - a.events.release} height={230} />
+                  <BodyControls />
+                  {(() => {
+                    const body = settings.pathCoords === 'body';
+                    if (!body && settings.pathFigure === 'off') return <PathPlot paths={[{ points: path, color: accent, label: rec.name }]} tr={clock.time - a.events.release} height={230} />;
+                    const bo = { anchor: settings.pathAnchor, scale: settings.pathScale };
+                    const bf = body ? bodyFrame(a, bo) : cameraFrame(a);
+                    const pts = body ? bodyPath(a, bo, { bf }) : normalizeCameraFull(a);
+                    const ft = settings.pathFigure !== 'off' ? momentT(a, settings.pathFigureMoment, clock.time) : null;
+                    const f = ft != null ? figureAt(a, bf, ft) : null;
+                    const rr = body ? releaseReadout(pts, a, bo) : null;
+                    return <>
+                      <SpacePlot paths={[{ pts, color: accent, an: a, t: clock.time }]} figures={f ? [{ fig: f, color: accent }] : []} rings={body && settings.pathRings ? [{ x: 0, y: 0 }] : null} unit={body ? scaleUnit(bo.scale) : 'torso'} originLabel={body ? 'reference point' : 'path start'} height={340} />
+                      {body && <div style={{ fontSize: 12 }} data-testid="session-release-readout">Release point: <b>{describeRelease(rr)}</b></div>}
+                    </>;
+                  })()}
                   <div className="row wrap" style={{ fontSize: 12, gap: 8 }} data-testid="release-info">
                     <span className="badge">{(a.pathStartMode ?? 'ballInHands') === 'ballInHands' && a.pathStartOverride == null ? 'Ball in hands → release' : a.pathStartOverride != null ? 'Marked start → release' : 'Hands break → release'}</span>
                     <span>Ends at release <b className="num">{Math.round(a.events.release)} ms</b> · {relSrc}{ri ? ` (${Math.round(ri.confidence * 100)}%)` : ''}</span>

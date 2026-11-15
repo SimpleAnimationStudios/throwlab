@@ -14,6 +14,9 @@ import { bodyFrame, bodyPath, cameraFrame, describeRelease, figureAt, momentT, n
 import { PhaseTable } from '../components/PhaseTable';
 import { Stage, StageHandle } from '../components/Stage';
 import { Timeline } from '../components/Timeline';
+import { DropPreview, SequenceMap, SequenceMapHandle } from '../components/SequenceMap';
+import { SequencePanel } from '../components/SequencePanel';
+import { ItemKey, TimeSpan, effectiveTiming, removeItem, setItem, withTiming } from '../analysis/timing';
 import { Transport } from '../components/Transport';
 import { ConfBadge, Empty, useToast } from '../components/ui';
 import { runBallTracking } from '../lib/ballRunner';
@@ -27,7 +30,7 @@ import { downloadBlob, loadVideo } from '../lib/video';
 import { renderThumb } from '../lib/thumbs';
 import { useStore } from '../store';
 
-type Tab = 'phases' | 'ball' | 'metrics';
+type Tab = 'phases' | 'ball' | 'map';
 
 export function SessionView({ id }: { id: string }) {
   const { sessions, loaded, go } = useStore();
@@ -39,10 +42,16 @@ export function SessionView({ id }: { id: string }) {
 }
 
 function SessionInner({ rec: initial }: { rec: SessionRecord }) {
-  const { go, save, settings, setSettings, setHelpOpen } = useStore();
+  const { go, save, settings, setSettings } = useStore();
   const toast = useToast();
   const [rec, setRec] = useState(initial);
   const a = rec.analysis!;
+  // Effective analysis: auto phases / moments / events with the user's Sequence Map timings on top.
+  // Everything that DISPLAYS timing (video overlay, lanes, tables, shortcuts) uses `ea`; edits go to `a`.
+  const ea = useMemo(() => withTiming(a), [a]);
+  const [sel, setSel] = useState<ItemKey | null>(null);
+  const [preview, setPreview] = useState<DropPreview | null>(null);
+  const mapRef = useRef<SequenceMapHandle>(null);
   const clock = useClock([0, a.durationMs - 1000 / a.fps], 1000 / a.fps, a.events.release);
   const [tab, setTab] = useState<Tab>('phases');
   const [edit, setEdit] = useState(false);
@@ -80,10 +89,14 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
     r: () => clock.seek(a.events.release), R: () => clock.seek(a.events.release),
     s: () => setOv('skeleton'), b: () => setOv('ball'), a: () => setOv('angles'), v: toggleVideo, V: toggleVideo,
     e: () => { if (canEditBall) { setEdit((x) => !x); setTab('ball'); } },
-    ...Object.fromEntries(PHASE_ORDER.map((k, i) => [String(i + 1), () => { const p = a.phases.find((x) => x.key === k); if (p) clock.seek(p.start); }])),
+    ...Object.fromEntries(PHASE_ORDER.map((k, i) => [String(i + 1), () => { const p = ea.phases.find((x) => x.key === k); if (p) clock.seek(p.start); }])),
+    m: () => setTab('map'), M: () => setTab('map'),
   });
 
-  const cur = activePhases(a.phases, clock.time);
+  const cur = activePhases(ea.phases, clock.time);
+  const applyTiming = async (next: Analysis, msg?: string) => { await persist(next); if (msg) toast(msg); };
+  const commitItem = (k: ItemKey, v: TimeSpan | number) => applyTiming(setItem(a, k, v));
+  const removeMapItem = (k: ItemKey) => { applyTiming(removeItem(a, k), 'Removed from the map'); setSel(null); };
   const frameIdx = nearestIndex(a.frames.map((f) => f.t), clock.time);
   const path = useMemo(() => normalizePath(a), [a]);
 
@@ -119,6 +132,11 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
 
   const setHand = async (h: Handedness) => {
     const next = buildAnalysis(a.frames, { width: a.width, height: a.height, fps: a.fps }, { handedness: h, ballManual: a.ballManual });
+    // Keep the user's manual timings and overrides across a re-detection.
+    if (a.manualTiming || a.releaseOverride != null || a.pathStartOverride != null) {
+      next.manualTiming = a.manualTiming; next.releaseOverride = a.releaseOverride ?? null; next.pathStartOverride = a.pathStartOverride ?? null;
+      rebuildBall(next);
+    }
     await persist(next);
     toast(`Re-analyzed as ${h}-handed`);
   };
@@ -126,8 +144,8 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
   const timeLabel = (
     <>t <b>{(clock.time / 1000).toFixed(3)}</b>s · frame <b>{frameIdx + 1}</b>/{a.frames.length} · rel <b>{fmtSigned(clock.time - a.events.release, 0)}</b> ms</>
   );
-  const ev = a.events;
-  const u90 = a.moments.find((m) => m.key === 'upper90');
+  const ev = ea.events;
+  const u90 = ea.moments.find((m) => m.key === 'upper90');
   const events: { k: string; term?: string; t: number | null; icon: JSX.Element; approx?: boolean }[] = [
     { k: EVENT_META.handsBreak.label, term: 'handsBreak', t: ev.handsBreak, icon: <Activity size={14} /> },
     { k: EVENT_META.frontFootLift.label, term: 'frontFootLift', t: ev.strideStart, icon: <Footprints size={14} /> },
@@ -136,7 +154,6 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
     { k: EVENT_META.maxLayback.label, term: 'maxLayback', t: ev.maxLayback, icon: <Radar size={14} /> },
     { k: EVENT_META.release.label, term: 'release', t: ev.release, icon: <Target size={14} /> },
   ];
-  const rel = (t: number | null) => (t != null ? Math.round(ev.release - t) : '—');
   const bm = a.ballMetrics;
   const flightConf = bm.pathConfidence ?? (bm.flightPoints ? bm.flightConfidence : 0);
   const ri = a.releaseInfo;
@@ -180,7 +197,7 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
             <div className="note info" style={{ marginBottom: 10 }} data-testid="no-video-note"><EyeOff size={16} /><span>No video attached (loaded from JSON). Skeleton, ball and timeline play in Motion only mode — use <b>Attach video</b> to re-link the original clip.</span></div>
           )}
           <div className="stage-wrap">
-            <Stage ref={stageRef} analysis={a} video={rec.video} isDemo={rec.isDemo} time={clock.time} playing={clock.playing} rate={clock.rate}
+            <Stage ref={stageRef} analysis={ea} video={rec.video} isDemo={rec.isDemo} time={clock.time} playing={clock.playing} rate={clock.rate}
               overlays={overlays} motionOnly={!settings.showVideo} showFlight={settings.showPostRelease} accent={accent} editBall={edit} onTap={onTap} maxHeight="68vh"
               hud={edit ? <span className="hud-chip" style={{ color: 'var(--accent)' }}><MousePointerClick size={13} />Tap the ball</span> : null} />
           </div>
@@ -189,9 +206,14 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
               <OverlayToggles overlays={overlays} showVideo={settings.showVideo} onToggle={setOv} onToggleVideo={toggleVideo} videoNote={edit && !settings.showVideo ? 'video stays visible while editing the ball' : undefined} />
             </div>} />
           <div className="timeline-card">
-            <Timeline range={clock.range} time={clock.time} onSeek={clock.seek}
-              tracks={[{ phases: a.phases, moments: a.moments, events: ev }]}
-              spark={{ ts: a.frames.map((f) => f.t), vs: a.wristSpeed, color: accent, label: 'Hand speed' }} />
+            {tab === 'map' ? (
+              <SequenceMap ref={mapRef} a={a} range={clock.range} time={clock.time} onSeek={(t) => { clock.pause(); clock.seek(t); }}
+                selected={sel} onSelect={setSel} onCommit={commitItem} onRemove={removeMapItem} preview={preview} />
+            ) : (
+              <Timeline range={clock.range} time={clock.time} onSeek={clock.seek}
+                tracks={[{ phases: ea.phases, moments: ea.moments, events: ev }]}
+                spark={{ ts: a.frames.map((f) => f.t), vs: a.wristSpeed, color: accent, label: 'Hand speed' }} />
+            )}
           </div>
           <div className="toggles" style={{ marginTop: 10 }}>
             <div className="hide-desktop row wrap" style={{ gap: 6 }}>
@@ -209,14 +231,14 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
           <div className="tabs" role="tablist">
             <button className={tab === 'phases' ? 'active' : ''} onClick={() => setTab('phases')}>Phases</button>
             <button className={tab === 'ball' ? 'active' : ''} onClick={() => setTab('ball')}>Ball path</button>
-            <button className={tab === 'metrics' ? 'active' : ''} onClick={() => setTab('metrics')}>Metrics</button>
+            <button className={tab === 'map' ? 'active' : ''} onClick={() => setTab('map')} data-testid="tab-map" title="Sequence Map — set every phase and marker by hand (M)">Sequence Map{effectiveTiming(a).edited && <i className="dot" style={{ background: 'var(--accent)' }} aria-label="has manual timings" />}</button>
           </div>
 
           {tab === 'phases' && (
             <>
               <div className="card">
                 <div className="card-h"><h3>Throwing sequence</h3><div className="row wrap" style={{ gap: 4, justifyContent: 'flex-end' }}>{cur.map((c) => <span key={c.key} className="badge" style={{ color: PHASE_META[c.key].color }}><i className="dot" style={{ background: PHASE_META[c.key].color }} />{PHASE_META[c.key].short}</span>)}</div></div>
-                <div className="card-b" style={{ overflowX: 'auto' }}><PhaseTable phases={a.phases} moments={a.moments} current={cur.map((c) => c.key)} onSelect={(t) => clock.seek(t)} /></div>
+                <div className="card-b" style={{ overflowX: 'auto' }}><PhaseTable phases={ea.phases} moments={ea.moments} current={cur.map((c) => c.key)} onSelect={(t) => clock.seek(t)} /></div>
               </div>
               <div className="card">
                 <div className="card-h"><h3>Key events</h3><span className="faint" style={{ fontSize: 11 }}>ms · rel. to release</span></div>
@@ -232,6 +254,7 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
                   ))}
                 </div>
               </div>
+              {effectiveTiming(a).edited && <div className="note info" style={{ fontSize: 12 }}><Info size={15} /><span>Some timings were set by hand on the <button className="linkish" onClick={() => setTab('map')}>Sequence Map</button> (marked “manual”).</span></div>}
               <KinematicCard a={a} />
             </>
           )}
@@ -314,6 +337,7 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
                         {a.releaseOverride != null && <button className="btn sm ghost" onClick={resetRelease}><Eraser size={14} />Auto release</button>}
                         <span className="faint num" style={{ fontSize: 12 }}>now {Math.round(a.events.release)} ms · {relSrc}</span>
                       </div>
+                      <span className="faint" style={{ fontSize: 11.5 }}>Release and path start are the same markers you can drag on the <button className="linkish" onClick={() => setTab('map')}>Sequence Map</button>.</span>
                       {tracking != null && <div className="progress"><i style={{ width: `${tracking * 100}%` }} /></div>}
                       {a.ballManual.length > 0 && (
                         <div className="col" style={{ gap: 2, maxHeight: 160, overflow: 'auto' }}>
@@ -336,22 +360,9 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
             </>
           )}
 
-          {tab === 'metrics' && (
-            <div className="card">
-              <div className="card-h"><h3>Timing & mechanics</h3><button className="btn ghost sm" onClick={() => setHelpOpen(true)}><Info size={14} />How</button></div>
-              <div className="card-b metric-grid">
-                <Metric k="Hands break → release" v={rel(ev.handsBreak)} u="ms" s="total delivery time" />
-                <Metric k="Front stride → release" v={rel(ev.strideStart)} u="ms" />
-                <Metric k="Plant → release" v={rel(ev.footPlant)} u="ms" s="lower = quicker" />
-                <Metric k="Upper 90 → release" v={rel(u90?.t ?? null)} u="ms" s={u90 ? 'approx.' : 'not detected'} />
-                <Metric k="Plant → Upper 90" v={u90 && ev.footPlant != null ? fmtSigned(u90.t - ev.footPlant) : '—'} u="ms" s="+ = Upper 90 after plant (approx.)" />
-                <Metric k="Layback → release" v={Math.round(ev.release - ev.maxLayback)} u="ms" s="Elbow Path" />
-                <Metric k="Peak hand speed" v={fmtNum(a.peakWristSpeed, 1)} u="torso/s" s="relative to body size" />
-                <Metric k="Hip–shoulder sep." v={fmtNum(a.maxSeparationDeg, 0)} u="°" s="approx. (monocular depth)" />
-                <Metric k="Release angle" v={fmtNum(bm.releaseAngleDeg, 1)} u="°" s={bm.releaseAngleSource ?? 'n/a'} />
-                <Metric k="Pose detected" v={Math.round(a.detectionRate * 100)} u="%" s={`${a.frames.length} frames`} />
-              </div>
-            </div>
+          {tab === 'map' && (
+            <SequencePanel a={a} time={clock.time} selected={sel} onSelect={setSel} onSeek={(t) => { clock.pause(); clock.seek(t); }}
+              onApply={applyTiming} hit={(x, y) => mapRef.current?.hit(x, y) ?? null} setPreview={setPreview} />
           )}
         </aside>
       </div>

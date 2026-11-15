@@ -106,7 +106,7 @@ export function Timeline({ range, time, onSeek, tracks, spark, axisFormat, legen
       <div
         className={`ltl-bar ${ghost ? 'ghost' : ''} ${p.approx ? 'approx' : ''} ${s0 < r0 ? 'clip-l' : ''}`}
         style={{ left: `${left}%`, width: `${w}%`, ['--c' as string]: meta.color }}
-        title={`${ghost ? 'Reference · ' : ''}${meta.label}: ${Math.round(p.start)}–${Math.round(p.end)} ms (${Math.round(p.duration)} ms)${p.approx ? ' · approx. (low confidence)' : ''}${s0 < r0 ? ' · starts before the shared window' : ''}`}
+        title={`${ghost ? 'Reference · ' : ''}${meta.label}: ${Math.round(p.start)}–${Math.round(p.end)} ms (${Math.round(p.duration)} ms)${p.manual ? ' · set manually' : ''}${p.approx ? ' · approx. (low confidence)' : ''}${s0 < r0 ? ' · starts before the shared window' : ''}`}
       >
         {!ghost && text && <span>{text}{p.approx && px > meta.label.length * 6.6 + 60 ? <em> approx.</em> : null}</span>}
       </div>

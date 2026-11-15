@@ -28,7 +28,7 @@ export function PhaseTable({ phases, moments, current, onSelect }: {
               const row = (
                 <tr key={k} className={`${p ? '' : 'missing'} ${p?.approx ? 'approx' : ''} ${p && current?.includes(k) ? 'cur' : ''}`}
                   onClick={() => p && onSelect(p.start)} title={p?.note ?? meta.desc}>
-                  <td><div className="pname"><i className="dot" style={{ background: meta.color }} />{meta.label}<InfoButton term={k} />{p?.approx && <span className="approx-tag">approx.</span>}</div></td>
+                  <td><div className="pname"><i className="dot" style={{ background: meta.color }} />{meta.label}<InfoButton term={k} />{p?.manual ? <span className="approx-tag manual">manual</span> : p?.approx && <span className="approx-tag">approx.</span>}</div></td>
                   {p ? (
                     <>
                       <td className="r num">{ms(p.start)}</td>
@@ -46,7 +46,7 @@ export function PhaseTable({ phases, moments, current, onSelect }: {
                   {row}
                   <tr className={`${u90 ? '' : 'missing'} ${u90?.approx ? 'approx' : ''}`} onClick={() => u90 && onSelect(u90.t)}
                     title={u90 ? `2-D elbow ≈${u90.elbowAngleDeg != null ? Math.round(u90.elbowAngleDeg) : '?'}° (approx.)` : MOMENT_META.upper90.desc}>
-                    <td><div className="pname"><i className="diamond" style={{ background: MOMENT_META.upper90.color }} />Upper 90 Position<InfoButton term="upper90" />{u90?.approx && <span className="approx-tag">approx.</span>}</div></td>
+                    <td><div className="pname"><i className="diamond" style={{ background: MOMENT_META.upper90.color }} />Upper 90 Position<InfoButton term="upper90" />{u90?.manual ? <span className="approx-tag manual">manual</span> : u90?.approx && <span className="approx-tag">approx.</span>}</div></td>
                     {u90 ? (
                       <>
                         <td className="r num">{ms(u90.t)}</td>

@@ -179,3 +179,24 @@ Per-frame anchor jitter (mean second difference, in torso lengths per frame², l
 Head center is the steadiest *upper-body* point on the faster clip, averages three landmarks (robust to one ear being hidden side-on), and is where QB coaching cues live ("ball at the ear", release above/ahead of the head). Hips are steadier on the slow clip but far from the arm, so the arm path would include trunk tilt. Torso length is the steadiest, always-visible body unit; shoulder width shrinks to nothing when the QB turns side-on.
 
 Not validated on real QB clips, Safari or phones; side-on vs behind-the-QB camera views have not been compared.
+
+## On a phone (v12)
+
+The whole app is laid out for 360–430 px portrait phones (landscape works too):
+
+- **Session:** single column; the video sticks to the top while the timeline scrolls under it. Play / step / release / loop / speed and the Phases · Ball path · Map tabs live in a bottom dock within thumb reach (safe-area aware).
+- **Sequence Map:** tap **Blocks** to open a bottom-sheet palette. Drag a chip up onto the map, or tap it to drop it at the playhead; swipe sideways for more chips. A dropped or tapped item opens in the sheet's **Selected** tab (type exact times, set at playhead, reset). Pinch the map or use **− / +** to zoom (1–16×); on a trackpad, Ctrl+scroll.
+- **Capture:** *Start camera* records in the page; *Camera app* opens the phone's own camera (`<input accept="video/*" capture="environment">`, good for 60 fps / slo-mo). Upload picks from files or the camera roll.
+- Touch targets are ≥ 44 px, there is no sideways page scroll, and dialogs become bottom sheets. *Add to Home Screen* works (web manifest + icons).
+
+Checks + screenshots: `node scripts/screens-v12.mjs` (iPhone 390, Android 412, small 360, iPhone landscape, desktop regression) → `screenshots/v12-mobile-*`.
+
+### Base path / GitHub Pages
+
+`vite.config.ts` uses a relative base (`./`) unless `VITE_BASE` is set, so `npm run dev` and `serve dist` work unchanged. For GitHub Pages at `/throwlab/`:
+
+```bash
+VITE_BASE=/throwlab/ npm run build      # then publish dist/ (plus an empty .nojekyll) to the gh-pages branch
+```
+
+Models and wasm under `public/` are resolved against the page URL, so they load under any base.

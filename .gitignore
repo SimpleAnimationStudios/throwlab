@@ -1,2 +1,7 @@
 node_modules
 dist
+
+# personal footage / frames from the user's own recordings — keep out of the repo
+screenshots/v7-user-*
+*.mp4
+*.mov

@@ -1,5 +1,6 @@
 import { AlertTriangle, Crosshair, Hand, PlaySquare, Wand2, ArrowLeftRight, Columns2, Download, GitCompareArrows, ImageDown, Layers, Lightbulb, Plus, Sparkles, Star } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { compareAnalyses } from '../analysis/compare';
 import { viewRecord } from '../analysis/timing';
 import { LANES, MOMENT_META, PHASE_META, SessionRecord } from '../analysis/types';
@@ -16,6 +17,7 @@ import { useClock, useTransportKeys } from '../lib/useClock';
 import { downloadBlob } from '../lib/video';
 import { clipTimes, computeAutoSync, offsetFromMarks, pairKey, PairSync, snapFrame, SYNC_EVENTS, SyncEvent, syncEventLabel, SyncMode, SyncState, tauForClip, unionRange } from '../lib/compareSync';
 import { useStore } from '../store';
+import { useIsMobile } from '../lib/useMobile';
 import { slug } from './LibraryView';
 
 const USER = '#3de0ff', REF = '#ff9f43';
@@ -59,6 +61,7 @@ function CompareInner({ A, B, all }: { A: SessionRecord; B: SessionRecord; all: 
   const { go, settings, setSettings } = useStore();
   const toast = useToast();
   const a = A.analysis!, b = B.analysis!;
+  const mobile = useIsMobile();
   const relA = a.events.release, relB = b.events.release;
   // ---- Sync model (see lib/compareSync.ts): master τ on A's axis from A's sync point; full clips, union range. ----
   const mode = settings.compareSyncMode, ev = settings.compareSyncEvent;
@@ -212,12 +215,12 @@ function CompareInner({ A, B, all }: { A: SessionRecord; B: SessionRecord; all: 
       </div>
 
       {view === 'side' ? (
-        <div className="cmp-stages">
+        <div className={`cmp-stages mode-${mode}`}>
           {([['a', A, a, sa, USER, 'user'], ['b', B, b, sb, REF, 'ref']] as const).map(([w, R, an, r, col, cls]) => {
             const c = w === 'a' ? ct.a : ct.b;
             return (
               <div key={w} className="col" style={{ gap: 0, minWidth: 0 }} data-testid={`clip-${w}`} data-clip-time={c.t}>
-                <Stage ref={r} analysis={an} video={R.video} isDemo={R.isDemo} time={c.t} playing={clock.playing && !c.hold} rate={clock.rate} overlays={overlays} motionOnly={motionOnly} accent={col} trailColor={col} maxHeight="48vh" driftTol={driftTol}
+                <Stage ref={r} analysis={an} video={R.video} isDemo={R.isDemo} time={c.t} playing={clock.playing && !c.hold} rate={clock.rate} overlays={overlays} motionOnly={motionOnly} accent={col} trailColor={col} maxHeight={mobile ? '30vh' : '48vh'} driftTol={driftTol}
                   label={<span className="row" style={{ gap: 4 }}><span className={`badge ${cls}`}>{R.name}</span>{holdTag(c.hold)}</span>} />
                 <div className="timeline-card" style={{ marginTop: 6 }}>
                   <div className="row" style={{ fontSize: 11.5, padding: '2px 4px', gap: 8 }}><span className="faint">Full clip · {(an.durationMs / 1000).toFixed(2)} s · {Math.round(an.fps)} fps</span><span className="sp" /><span className="num">{(c.t / 1000).toFixed(3)} s</span></div>
@@ -229,13 +232,17 @@ function CompareInner({ A, B, all }: { A: SessionRecord; B: SessionRecord; all: 
           })}
         </div>
       ) : (
-        <Stage ref={sa} analysis={a} video={A.video} isDemo={A.isDemo} time={ct.a.t} playing={clock.playing && !ct.a.hold} rate={clock.rate} overlays={overlays} motionOnly={motionOnly} accent={USER} trailColor={USER} driftTol={driftTol}
-          ghost={{ analysis: b, color: REF }} maxHeight="64vh" label={<span className="row" style={{ gap: 6 }}><span className="badge user">{A.name}</span><span className="badge ref">ghost: {B.name}</span></span>} />
+        <div className="cmp-stages one"><Stage ref={sa} analysis={a} video={A.video} isDemo={A.isDemo} time={ct.a.t} playing={clock.playing && !ct.a.hold} rate={clock.rate} overlays={overlays} motionOnly={motionOnly} accent={USER} trailColor={USER} driftTol={driftTol}
+          ghost={{ analysis: b, color: REF }} maxHeight={mobile ? '36vh' : '64vh'} label={<span className="row" style={{ gap: 6 }}><span className="badge user">{A.name}</span><span className="badge ref">ghost: {B.name}</span></span>} /></div>
       )}
 
-      <Transport clock={clock} onRelease={() => clock.seek(relA - sync.syncA)}
-        timeLabel={mode === 'independent' ? <>t <b>{(tau / 1000).toFixed(3)}</b> s</> : <>τ <b>{fmtSigned(tau, 0)}</b> ms from {mode === 'auto' ? syncEventLabel(auto.used) : 'sync point'}</>}
-        right={<div className="toggles hide-mobile"><OverlayToggles overlays={overlays} showVideo={settings.showVideo} onToggle={setOv} onToggleVideo={toggleVideo} /></div>} />
+      {(() => {
+        const tl = mode === 'independent' ? <>t <b>{(tau / 1000).toFixed(3)}</b> s</> : <>τ <b>{fmtSigned(tau, 0)}</b> ms from {mode === 'auto' ? syncEventLabel(auto.used) : 'sync point'}</>;
+        return mobile
+          ? createPortal(<div className="m-dock" data-testid="m-dock"><Transport compact clock={clock} onRelease={() => clock.seek(relA - sync.syncA)} timeLabel={tl} /></div>, document.body)
+          : <Transport clock={clock} onRelease={() => clock.seek(relA - sync.syncA)} timeLabel={tl}
+              right={<div className="toggles hide-mobile"><OverlayToggles overlays={overlays} showVideo={settings.showVideo} onToggle={setOv} onToggleVideo={toggleVideo} /></div>} />;
+      })()}
       <div className="timeline-card" data-testid="master-timeline">
         <div className="faint" style={{ fontSize: 11.5, padding: '2px 4px' }}>{mode === 'independent' ? 'Shared timeline · both clips from their starts' : 'Aligned timeline · union of both full clips (0 = sync point)'}</div>
         <Timeline range={range} time={tau} onSeek={clock.seek} axisFormat={mode === 'independent' ? (t) => `${(t / 1000).toFixed(1)}s` : tauFmt}

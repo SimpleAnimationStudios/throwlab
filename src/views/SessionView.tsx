@@ -1,5 +1,6 @@
 import { Activity, ArrowLeft, Crosshair, Download, Eraser, EyeOff, Flag, Footprints, GitCompareArrows, Info, MousePointerClick, Radar, Sparkles, Target, Trash2, Wand2 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { buildAnalysis, rebuildBall } from '../analysis/analyze';
 import { normalizePath } from '../analysis/compare';
 import { activePhases } from '../analysis/phases';
@@ -29,6 +30,7 @@ import { useClock, useTransportKeys } from '../lib/useClock';
 import { downloadBlob, loadVideo } from '../lib/video';
 import { renderThumb } from '../lib/thumbs';
 import { useStore } from '../store';
+import { useIsMobile } from '../lib/useMobile';
 
 type Tab = 'phases' | 'ball' | 'map';
 
@@ -52,6 +54,9 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
   const [sel, setSel] = useState<ItemKey | null>(null);
   const [preview, setPreview] = useState<DropPreview | null>(null);
   const mapRef = useRef<SequenceMapHandle>(null);
+  const mobile = useIsMobile();
+  // Phone: the Inventory / Selected panel of the Sequence Map lives in a bottom sheet above the dock.
+  const [sheet, setSheet] = useState(false);
   const clock = useClock([0, a.durationMs - 1000 / a.fps], 1000 / a.fps, a.events.release);
   const [tab, setTab] = useState<Tab>('phases');
   const [edit, setEdit] = useState(false);
@@ -191,20 +196,20 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
         </div>
       </div>
 
-      <div className="session">
-        <div style={{ minWidth: 0 }}>
+      <div className={`session tab-${tab}`}>
+        <div className="session-main" style={{ minWidth: 0 }}>
           {!rec.video && !rec.isDemo && (
             <div className="note info" style={{ marginBottom: 10 }} data-testid="no-video-note"><EyeOff size={16} /><span>No video attached (loaded from JSON). Skeleton, ball and timeline play in Motion only mode — use <b>Attach video</b> to re-link the original clip.</span></div>
           )}
           <div className="stage-wrap">
             <Stage ref={stageRef} analysis={ea} video={rec.video} isDemo={rec.isDemo} time={clock.time} playing={clock.playing} rate={clock.rate}
-              overlays={overlays} motionOnly={!settings.showVideo} showFlight={settings.showPostRelease} accent={accent} editBall={edit} onTap={onTap} maxHeight="68vh"
+              overlays={overlays} motionOnly={!settings.showVideo} showFlight={settings.showPostRelease} accent={accent} editBall={edit} onTap={onTap} maxHeight={mobile ? (tab === 'map' ? '27vh' : '34vh') : '68vh'}
               hud={edit ? <span className="hud-chip" style={{ color: 'var(--accent)' }}><MousePointerClick size={13} />Tap the ball</span> : null} />
           </div>
-          <Transport clock={clock} timeLabel={timeLabel} onRelease={() => clock.seek(a.events.release)}
+          {!mobile && <Transport clock={clock} timeLabel={timeLabel} onRelease={() => clock.seek(a.events.release)}
             right={<div className="toggles hide-mobile">
               <OverlayToggles overlays={overlays} showVideo={settings.showVideo} onToggle={setOv} onToggleVideo={toggleVideo} videoNote={edit && !settings.showVideo ? 'video stays visible while editing the ball' : undefined} />
-            </div>} />
+            </div>} />}
           <div className="timeline-card">
             {tab === 'map' ? (
               <SequenceMap ref={mapRef} a={a} range={clock.range} time={clock.time} onSeek={(t) => { clock.pause(); clock.seek(t); }}
@@ -228,11 +233,11 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
         </div>
 
         <aside className="side">
-          <div className="tabs" role="tablist">
-            <button className={tab === 'phases' ? 'active' : ''} onClick={() => setTab('phases')}>Phases</button>
-            <button className={tab === 'ball' ? 'active' : ''} onClick={() => setTab('ball')}>Ball path</button>
+          {!mobile && <div className="tabs" role="tablist">
+            <button className={tab === 'phases' ? 'active' : ''} onClick={() => setTab('phases')} data-testid="tab-phases">Phases</button>
+            <button className={tab === 'ball' ? 'active' : ''} onClick={() => setTab('ball')} data-testid="tab-ball">Ball path</button>
             <button className={tab === 'map' ? 'active' : ''} onClick={() => setTab('map')} data-testid="tab-map" title="Sequence Map — set every phase and marker by hand (M)">Sequence Map{effectiveTiming(a).edited && <i className="dot" style={{ background: 'var(--accent)' }} aria-label="has manual timings" />}</button>
-          </div>
+          </div>}
 
           {tab === 'phases' && (
             <>
@@ -362,10 +367,33 @@ function SessionInner({ rec: initial }: { rec: SessionRecord }) {
 
           {tab === 'map' && (
             <SequencePanel a={a} time={clock.time} selected={sel} onSelect={setSel} onSeek={(t) => { clock.pause(); clock.seek(t); }}
-              onApply={applyTiming} hit={(x, y) => mapRef.current?.hit(x, y) ?? null} setPreview={setPreview} />
+              onApply={applyTiming} hit={(x, y) => mapRef.current?.hit(x, y) ?? null} setPreview={setPreview}
+              sheet={mobile ? { open: sheet, setOpen: setSheet } : undefined} />
           )}
         </aside>
       </div>
+      {mobile && createPortal(
+        <div className="m-dock" data-testid="m-dock">
+          <Transport compact clock={clock} timeLabel={timeLabel} onRelease={() => clock.seek(a.events.release)} />
+          <div className="m-tabs" role="tablist" aria-label="Clip panels">
+            <button role="tab" aria-selected={tab === 'phases'} className={tab === 'phases' ? 'active' : ''} onClick={() => { setTab('phases'); setSheet(false); }} data-testid="tab-phases">Phases</button>
+            <button role="tab" aria-selected={tab === 'ball'} className={tab === 'ball' ? 'active' : ''} onClick={() => { setTab('ball'); setSheet(false); }} data-testid="tab-ball">Ball path</button>
+            <button role="tab" aria-selected={tab === 'map'} className={tab === 'map' ? 'active' : ''} onClick={() => setTab('map')} data-testid="tab-map">Map{effectiveTiming(a).edited && <i className="dot" style={{ background: 'var(--accent)' }} />}</button>
+            {tab === 'map' && (
+              <button className={`m-sheet-btn ${sheet ? 'on' : ''}`} data-testid="sheet-toggle" aria-expanded={sheet}
+                onClick={() => {
+                  const open = !sheet; setSheet(open);
+                  // Bring the map lanes just under the sticky video so blocks can be dragged up onto them.
+                  if (open) requestAnimationFrame(() => {
+                    const m = document.querySelector('[data-testid=sm-ruler]'), st = document.querySelector('.session .stage-wrap'), hd = document.querySelector('.header');
+                    // The video is sticky: once scrolled it sits right under the header, so aim the map's markers row just below it.
+                    if (m && st && hd) window.scrollBy({ top: m.getBoundingClientRect().top - (hd.getBoundingClientRect().bottom + st.getBoundingClientRect().height + 4) });
+                  });
+                }}>{sheet ? 'Close' : 'Blocks'}</button>
+            )}
+          </div>
+        </div>, document.body,
+      )}
     </div>
   );
 }

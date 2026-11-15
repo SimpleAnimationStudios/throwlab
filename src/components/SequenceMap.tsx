@@ -44,19 +44,33 @@ export const SequenceMap = forwardRef<SequenceMapHandle, SequenceMapProps>(funct
   const last = lastFrameT(a);
   // Zoom: whole clip, or the throw (path start → a little after release).
   const [zoom, setZoom] = useState<'throw' | 'clip'>('throw');
-  const [r0, r1] = useMemo((): [number, number] => {
+  const [b0, b1] = useMemo((): [number, number] => {
     if (zoom === 'clip') return p.range;
     const starts = [...eff.phases.map((x) => x.start), a.ballPathStart ?? Infinity, eff.events.footPlant ?? Infinity];
     const lo = Math.max(p.range[0], Math.min(...starts.filter(Number.isFinite)) - 300);
     const hi = Math.min(p.range[1], Math.max(eff.events.release, ...eff.phases.map((x) => x.end)) + 400);
     return hi - lo > 200 ? [lo, hi] : p.range;
   }, [zoom, p.range, eff, a.ballPathStart]);
+  // Extra zoom (buttons, pinch, Ctrl/trackpad wheel). The window pages to keep the playhead in view, but never while dragging.
+  const [zf, setZf] = useState(1);
+  const [center, setCenter] = useState(p.time);
+  const vspan = (b1 - b0) / zf;
+  const r0 = zf <= 1 ? b0 : Math.max(b0, Math.min(b1 - vspan, center - vspan / 2));
+  const r1 = zf <= 1 ? b1 : r0 + vspan;
+  useEffect(() => {
+    if (zf <= 1 || drag.current) return;
+    if (p.time < r0 + vspan * 0.1 || p.time > r1 - vspan * 0.1) setCenter(p.time);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.time, zf]);
+  const zoomBy = (f: number) => { setCenter(p.time); setZf((z) => Math.max(1, Math.min(16, z * f))); };
   const span = Math.max(1, r1 - r0);
   const pct = (t: number) => ((t - r0) / span) * 100;
   const areaRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<{ key: ItemKey; v: TimeSpan | number } | null>(null);
   const drag = useRef<Drag | null>(null);
+  const pinch = useRef<{ pts: Map<number, number>; d0: number; z0: number } | null>(null);
+  const touches = useRef(new Map<number, number>());
   const draftRef = useRef<{ key: ItemKey; v: TimeSpan | number } | null>(null);
   const [areaW, setAreaW] = useState(600);
   useEffect(() => {
@@ -144,6 +158,42 @@ export const SequenceMap = forwardRef<SequenceMapHandle, SequenceMapProps>(funct
     onPointerMove: move, onPointerUp: end, onPointerCancel: () => { drag.current = null; draftRef.current = null; setDraft(null); },
   });
 
+  // ---------------------------------------------------------------- pinch to zoom (two fingers anywhere on the map)
+  const pinchDown = (e: React.PointerEvent) => {
+    if (e.pointerType !== 'touch') return;
+    touches.current.set(e.pointerId, e.clientX);
+    if (touches.current.size === 2) {
+      const [x1, x2] = [...touches.current.values()];
+      pinch.current = { pts: new Map(touches.current), d0: Math.max(20, Math.abs(x1 - x2)), z0: zf };
+      drag.current = null; draftRef.current = null; setDraft(null); // a pinch cancels any block drag
+      setCenter(timeAtX((x1 + x2) / 2));
+    }
+  };
+  const pinchMove = (e: React.PointerEvent) => {
+    if (e.pointerType !== 'touch' || !touches.current.has(e.pointerId)) return;
+    touches.current.set(e.pointerId, e.clientX);
+    const pc = pinch.current;
+    if (!pc) return;
+    e.stopPropagation();
+    const [x1, x2] = [...touches.current.values()];
+    setZf(Math.max(1, Math.min(16, pc.z0 * (Math.abs(x1 - x2) / pc.d0))));
+  };
+  const pinchUp = (e: React.PointerEvent) => {
+    touches.current.delete(e.pointerId);
+    if (touches.current.size < 2) pinch.current = null;
+  };
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return; // trackpad pinch arrives as ctrl+wheel
+      e.preventDefault();
+      setZf((z) => Math.max(1, Math.min(16, z * Math.exp(-e.deltaY / 200))));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
   // ---------------------------------------------------------------- keyboard
   const onKey = (e: React.KeyboardEvent, k: ItemKey) => {
     const n = e.shiftKey ? 10 : 1;
@@ -207,12 +257,19 @@ export const SequenceMap = forwardRef<SequenceMapHandle, SequenceMapProps>(funct
   const prev = p.preview;
 
   return (
-    <div className="sm" ref={rootRef} data-testid="sequence-map">
+    <div className="sm" ref={rootRef} data-testid="sequence-map" data-zoom={zf.toFixed(2)}
+      onPointerDownCapture={pinchDown} onPointerMoveCapture={pinchMove} onPointerUpCapture={pinchUp} onPointerCancelCapture={pinchUp}>
       <div className="sm-top">
-        <span className="faint" style={{ fontSize: 11.5 }}>Drag blocks to move · drag an edge to resize · drag a marker flag · tap the ruler to scrub · snaps to frames</span>
-        <div className="seg" role="group" aria-label="Zoom">
-          <button className={zoom === 'throw' ? 'active' : ''} onClick={() => setZoom('throw')}>Throw</button>
-          <button className={zoom === 'clip' ? 'active' : ''} onClick={() => setZoom('clip')}>Whole clip</button>
+        <span className="faint sm-hint">Drag blocks to move · drag an edge to resize · drag a marker flag · tap the ruler to scrub · pinch or +/− to zoom · snaps to frames</span>
+        <div className="row" style={{ gap: 6 }}>
+          <div className="seg" role="group" aria-label="Zoom level">
+            <button data-testid="sm-zoom-out" aria-label="Zoom out" disabled={zf <= 1} onClick={() => zoomBy(1 / 2)}>−</button>
+            <button data-testid="sm-zoom-in" aria-label="Zoom in" disabled={zf >= 16} onClick={() => zoomBy(2)}>+</button>
+          </div>
+          <div className="seg" role="group" aria-label="Zoom">
+            <button className={zoom === 'throw' ? 'active' : ''} onClick={() => { setZoom('throw'); setZf(1); }}>Throw</button>
+            <button className={zoom === 'clip' ? 'active' : ''} onClick={() => { setZoom('clip'); setZf(1); }}>Whole clip</button>
+          </div>
         </div>
       </div>
       <div className="sm-body">
@@ -268,7 +325,8 @@ export const SequenceMap = forwardRef<SequenceMapHandle, SequenceMapProps>(funct
       <div className="sm-legend">
         <span><i className="sm-sw manual" />Set by you (manual)</span>
         <span><i className="sm-sw auto" />Auto-detected</span>
-        <span className="faint">Keys on a selected item: ←/→ move 1 frame (Shift = 10) · Alt+←/→ end edge · Ctrl+Alt+←/→ start edge · Delete removes · Enter jumps the video</span>
+        {zf > 1 && <span className="faint">Zoom {zf.toFixed(1)}×</span>}
+        <span className="faint sm-hint">Keys on a selected item: ←/→ move 1 frame (Shift = 10) · Alt+←/→ end edge · Ctrl+Alt+←/→ start edge · Delete removes · Enter jumps the video</span>
       </div>
     </div>
   );

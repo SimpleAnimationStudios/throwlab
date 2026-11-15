@@ -42,7 +42,7 @@ function Shell() {
   ];
 
   return (
-    <div className="app">
+    <div className="app" data-route={route.name}>
       <header className="header">
         <div className="brand" onClick={() => go({ name: 'library' })} role="link" aria-label="ThrowLab home">
           <div className="brand-mark"><Logo /></div>

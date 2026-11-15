@@ -100,7 +100,9 @@ export function Timeline({ range, time, onSeek, tracks, spark, axisFormat, legen
     const px = (w / 100) * areaW;
     const meta = PHASE_META[p.key];
     const text = px > meta.label.length * 6.6 + 14 ? meta.label : px > meta.short.length * 6.2 + 8 ? meta.short : '';
-    const outside = !ghost && !cmp && !text && pct(e) < 82;
+    const outTxt = `${meta.label}${p.approx ? ' · approx.' : ''}`;
+    const outside = !ghost && !cmp && !text;
+    const outRight = ((100 - pct(e)) / 100) * areaW > outTxt.length * 6.2 + 10;
     return (
       <Fragment key={`${p.key}-${ghost ? 'g' : 'a'}`}>
       <div
@@ -110,7 +112,7 @@ export function Timeline({ range, time, onSeek, tracks, spark, axisFormat, legen
       >
         {!ghost && text && <span>{text}{p.approx && px > meta.label.length * 6.6 + 60 ? <em> approx.</em> : null}</span>}
       </div>
-      {outside && <span className="ltl-out" style={{ left: `calc(${pct(e)}% + 5px)`, ['--c' as string]: meta.color }}>{meta.label}{p.approx ? ' · approx.' : ''}</span>}
+      {outside && <span className="ltl-out" style={{ ...(outRight ? { left: `calc(${pct(e)}% + 5px)` } : { right: `calc(${100 - left}% + 5px)` }), ['--c' as string]: meta.color }}>{outTxt}</span>}
       </Fragment>
     );
   };

@@ -1,4 +1,4 @@
-import { Camera, CameraOff, Circle, FileVideo, RefreshCcw, Square, SwitchCamera, Upload, User, Users, Wand2 } from 'lucide-react';
+import { Camera, CameraOff, Circle, FileVideo, RefreshCcw, Video, Square, SwitchCamera, Upload, User, Users, Wand2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { SessionKind } from '../analysis/types';
 import { Segmented, useToast } from '../components/ui';
@@ -63,7 +63,7 @@ export function CaptureView({ initialKind }: { initialKind?: SessionKind }) {
       <div className="capture">
         <div>
           {mode === 'record' ? (
-            <Recorder onClip={(blob) => { const ext = blob.type.includes('mp4') ? 'mp4' : 'webm'; setClip({ blob, name: `recording.${ext}`, url: URL.createObjectURL(blob) }); }} clipUrl={clip?.url ?? null} onRetake={() => setClip(null)} />
+            <Recorder onFile={setFile} onClip={(blob) => { const ext = blob.type.includes('mp4') ? 'mp4' : 'webm'; setClip({ blob, name: `recording.${ext}`, url: URL.createObjectURL(blob) }); }} clipUrl={clip?.url ?? null} onRetake={() => setClip(null)} />
           ) : clip ? (
             <div className="col">
               <div className="cam"><video src={clip.url} controls playsInline muted /></div>
@@ -119,7 +119,7 @@ function DropZone({ onFile }: { onFile: (f: File) => void }) {
       <div className="col" style={{ alignItems: 'center' }}>
         <div className="empty" style={{ padding: 0 }}><div className="ico"><Upload size={24} /></div></div>
         <h3 className="h2">Drop a video here</h3>
-        <p className="muted" style={{ margin: 0 }}>or click to browse · MP4, MOV, WebM</p>
+        <p className="muted" style={{ margin: 0 }}>or tap to choose from your files or camera roll · MP4, MOV, WebM</p>
         <span className="faint" style={{ fontSize: 12 }}>Side-on view · full body visible · steady camera</span>
       </div>
       <input ref={input} type="file" accept="video/*" hidden data-testid="file-input" onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.currentTarget.value = ''; }} />
@@ -127,8 +127,9 @@ function DropZone({ onFile }: { onFile: (f: File) => void }) {
   );
 }
 
-function Recorder({ onClip, clipUrl, onRetake }: { onClip: (b: Blob) => void; clipUrl: string | null; onRetake: () => void }) {
+function Recorder({ onClip, onFile, clipUrl, onRetake }: { onClip: (b: Blob) => void; onFile: (f: File) => void; clipUrl: string | null; onRetake: () => void }) {
   const vRef = useRef<HTMLVideoElement>(null);
+  const camApp = useRef<HTMLInputElement>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [facing, setFacing] = useState<'environment' | 'user'>('environment');
   const [err, setErr] = useState<string | null>(null);
@@ -199,12 +200,18 @@ function Recorder({ onClip, clipUrl, onRetake }: { onClip: (b: Blob) => void; cl
     <div className="col">
       <div className="cam">
         {stream ? <video ref={vRef} playsInline muted /> : (
-          <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
+          <div className="cam-empty" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
             <div className="col" style={{ alignItems: 'center', textAlign: 'center', padding: 20 }}>
               <div className="empty" style={{ padding: 0 }}><div className="ico">{err ? <CameraOff size={24} /> : <Camera size={24} />}</div></div>
               <h3 className="h2">{err ? 'Camera unavailable' : 'Record with your camera'}</h3>
               <p className="muted" style={{ margin: 0, maxWidth: 420 }}>{err ?? 'Set the phone on a tripod side-on to your throwing direction, with your whole body in frame.'}</p>
-              <button className="btn primary" onClick={() => start()} style={{ marginTop: 8 }}><Camera size={16} />{err ? 'Try again' : 'Start camera'}</button>
+              <div className="row wrap" style={{ justifyContent: 'center', marginTop: 8 }}>
+                <button className="btn primary" onClick={() => start()}><Camera size={16} />{err ? 'Try again' : 'Start camera'}</button>
+                <button className="btn" data-testid="camera-app" onClick={() => camApp.current?.click()} title="Opens the phone's own camera (60 fps / slo-mo); the clip comes straight back here"><Video size={16} />Camera app</button>
+              </div>
+              <span className="faint" style={{ fontSize: 12 }}>“Camera app” uses your phone’s own camera, which can record 60 fps or slo-mo.</span>
+              <input ref={camApp} type="file" accept="video/*" capture="environment" hidden data-testid="camera-input" aria-label="Record with the phone camera app"
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.currentTarget.value = ''; }} />
             </div>
           </div>
         )}

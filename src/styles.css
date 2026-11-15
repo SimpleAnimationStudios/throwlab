@@ -377,6 +377,8 @@ i.diamond { display: inline-block; width: 9px; height: 9px; transform: rotate(45
   .ltl { --lab: 58px; }
   .ltl-lab { font-size: 9.5px; letter-spacing: .02em; }
   .ltl-axis .ticks span:nth-child(even) { visibility: hidden; }
+  .ltl-axis { grid-template-columns: var(--lab) minmax(0, 1fr); }
+  .ltl-axis .ticks { font-size: 9.5px; min-width: 0; }
 }
 
 /* info buttons, popover, glossary drawer */
@@ -519,3 +521,170 @@ i.diamond { display: inline-block; width: 9px; height: 9px; transform: rotate(45
 .sm-table td, .sm-table th { padding-top: 5px; padding-bottom: 5px; }
 .sm-table tr { cursor: pointer; }
 .sm-block.tight .sm-h { width: 6px !important; } .sm-block.tight .sm-h.l { left: 0 !important; } .sm-block.tight .sm-h.r { right: 0 !important; }
+
+/* =====================================================================================================
+   v12 — phone layout (portrait 360–430 px first; landscape phones too). Keep the query in sync with
+   src/lib/useMobile.ts (MOBILE_QUERY). Desktop styles above are untouched.
+   ===================================================================================================== */
+.cmp-layout { grid-template-columns: minmax(0, 1fr) 400px; }
+@media (max-width: 1080px) { .cmp-layout { grid-template-columns: minmax(0, 1fr); } }
+.metric { min-width: 0; overflow-wrap: anywhere; }
+.m-dock { display: none; }
+
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  :root { --header-h: 54px; --tabbar-h: 64px; --dock-h: 128px; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { overscroll-behavior-y: none; }
+  .main { overflow-x: clip; padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+  .header { height: calc(var(--header-h) + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(10px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); gap: 6px; }
+  .header .btn { min-width: 44px; height: 44px; }
+  .nav { display: none; }
+
+  /* 44 px touch targets everywhere */
+  .btn, .btn.sm { min-height: 44px; height: auto; }
+  .btn.icon, .btn.icon.sm { min-width: 44px; width: 44px; height: 44px; }
+  .btn.sm { font-size: 13.5px; padding: 0 12px; }
+  .seg button { height: 44px; padding: 0 12px; font-size: 13.5px; }
+  .tabs button { height: 44px; font-size: 13.5px; }
+  .input, .select, select.rate { height: 44px; font-size: 16px; } /* 16px stops iOS zoom-on-focus */
+  .info-btn { position: relative; }
+  .info-btn::after { content: ''; position: absolute; inset: -13px; }
+  .kindpick button { min-height: 64px; }
+  label.row:has(> input[type=checkbox]) { min-height: 44px; }
+  input[type=checkbox] { width: 22px; height: 22px; }
+  .ptable td { padding-top: 11px; padding-bottom: 11px; }
+
+  /* readable type */
+  body { font-size: 15px; }
+  .faint, .muted { font-size: max(1em, 12px); }
+  .h1 { font-size: 22px; }
+
+  /* toasts sit above the dock / tab bar */
+  .toasts { left: 12px; right: 12px; bottom: calc(var(--tabbar-h) + 12px + env(safe-area-inset-bottom)); }
+  .app[data-route=session] .toasts, .app[data-route=compare] .toasts { bottom: calc(var(--dock-h) + 12px + env(safe-area-inset-bottom)); }
+
+  /* modals become bottom sheets */
+  .overlay { place-items: end center; padding: 0; }
+  .modal, .modal.wide { width: 100%; max-height: calc(100dvh - env(safe-area-inset-top) - 24px); border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+
+  /* ---- clip + compare: the global tab bar gives way to a playback dock at the bottom (thumb reach) */
+  .app[data-route=session] .tabbar, .app[data-route=compare] .tabbar { display: none; }
+  .app[data-route=compare] { --dock-h: 78px; }
+  .app[data-route=session] .main, .app[data-route=compare] .main { padding-bottom: calc(var(--dock-h) + 28px + env(safe-area-inset-bottom)); }
+  .m-dock { display: block; position: fixed; left: 0; right: 0; bottom: 0; z-index: 55; padding: 4px max(8px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    background: rgba(8, 11, 16, .94); backdrop-filter: blur(14px); border-top: 1px solid var(--border); }
+  .transport.compact { display: flex; flex-direction: column; gap: 2px; padding: 0; background: none; border: 0; }
+  .transport.compact .time { text-align: center; font-size: 11.5px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tp-row { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .tp-row .tp-play { width: 60px; min-width: 60px; }
+  .tp-row select.rate { width: 62px; padding: 0 4px; border-radius: 10px; background: var(--surface-2); color: var(--text); border: 1px solid var(--border-2); }
+  .m-tabs { display: flex; gap: 4px; margin-top: 4px; }
+  .m-tabs button { flex: 1; height: 44px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); font-weight: 650; font-size: 13.5px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  .m-tabs button.active { background: var(--surface-3); color: var(--text); border-color: var(--border-2); }
+  .m-tabs .m-sheet-btn { flex: 0 0 auto; padding: 0 14px; background: rgba(200,255,61,.14); color: var(--accent); border-color: rgba(200,255,61,.45); }
+  .m-tabs .m-sheet-btn.on { background: var(--accent); color: var(--accent-ink); }
+
+  /* ---- session: single column, video sticks under the header while the lanes / panels scroll */
+  .session { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .session-main { display: contents; }
+  .session .stage-wrap { position: sticky; top: calc(var(--header-h) + env(safe-area-inset-top)); z-index: 20; border-radius: 12px 12px 0 0; }
+  .session .timeline-card { margin-bottom: 12px; }
+  .session > .side { margin-top: 4px; }
+  .session-top { gap: 8px; margin-bottom: 10px; }
+  .session-top .title { font-size: 17px; }
+  .session-top > .row.wrap { display: grid; grid-template-columns: 1fr 1fr; width: 100%; gap: 8px; }
+  .session-top > .row.wrap > .select { width: 100% !important; height: 44px !important; }
+  .session-top > .row.wrap > .btn.primary { grid-column: 1 / -1; }
+
+  /* ---- Sequence Map on a phone */
+  .sm-grid, .sm-overlay, .sm-axis { grid-template-columns: 50px minmax(0, 1fr); }
+  .sm-hint { display: none; }
+  .sm-top { justify-content: flex-end; margin-bottom: 6px; }
+  .sm-top .seg button { height: 44px; min-width: 44px; font-size: 13px; padding: 0 10px; }
+  .sm-lab { font-size: 9px; letter-spacing: .03em; }
+  .sm-row { height: 40px; }
+  .sm-flag { height: 24px; font-size: 11px; }
+  .sm-ruler { min-height: 34px; }
+  .sm-diamond { width: 20px; height: 20px; margin: -10px 0 0 -10px; }
+  .sm-axis .ticks span:nth-child(even) { visibility: hidden; }
+  .sm-legend { font-size: 12px; }
+  .sm-tf { grid-template-columns: 40px 44px minmax(0, 1fr) 76px 44px; }
+  .sm-in .input { height: 44px; }
+
+  /* Inventory / Selected bottom sheet (above the dock) */
+  .m-sheet { position: fixed; left: 0; right: 0; bottom: calc(var(--dock-h) + env(safe-area-inset-bottom)); z-index: 56; max-height: 46vh; overflow: auto; overscroll-behavior: contain;
+    background: var(--surface); border-top: 1px solid var(--border-2); border-radius: 16px 16px 0 0; box-shadow: 0 -18px 40px -16px rgba(0,0,0,.85); animation: sheetIn .16s ease-out; }
+  .m-sheet-h { position: sticky; top: 0; display: flex; align-items: center; gap: 8px; padding: 8px max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left)); background: var(--surface); z-index: 1; }
+  .m-sheet-h .btn.icon { font-size: 22px; }
+  .m-sheet-b { padding: 0 max(10px, env(safe-area-inset-right)) 10px max(10px, env(safe-area-inset-left)); }
+  .m-sheet-b > .card { border: 0; background: none; box-shadow: none; }
+  .m-sheet-b > .card .card-h, .m-sheet-b > .card .card-b { padding-left: 0; padding-right: 0; }
+  .m-chips { display: flex; gap: 14px; overflow-x: auto; padding: 6px 0 4px; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+  .m-chip-group { flex: none; display: flex; flex-direction: column; gap: 4px; }
+  .m-chip-row { display: flex; gap: 6px; }
+  .sm-chip { height: 44px; font-size: 13.5px; padding: 0 10px 0 6px; touch-action: pan-x; } /* sideways swipe scrolls the row, upward drag places the block */
+  .app[data-route=session] .main:has(.m-sheet) { padding-bottom: calc(var(--dock-h) + 46vh + 20px); }
+
+  /* ---- compare */
+  .page-head { gap: 8px; }
+  .page-head > .btn { flex: 1; }
+  .cmp-pickers { grid-template-columns: 1fr; gap: 10px; }
+  .cmp-pickers .vs { display: none; }
+  .cmp-stages { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+  .cmp-stages:not(.mode-manual) { position: sticky; top: calc(var(--header-h) + env(safe-area-inset-top)); z-index: 20; background: var(--bg); padding-bottom: 4px; }
+  .cmp-stages:not(.mode-manual) .timeline-card { display: none; }
+  .cmp-stages.one { grid-template-columns: minmax(0, 1fr); }
+  .cmp-stages .stage-hud { left: 6px; top: 6px; }
+  .cmp-stages .stage-hud.right { left: 6px; right: 6px; top: 30px; }
+  .cmp-stages .stage-hud > * { max-width: 100%; }
+  .cmp-stages .hud-chip, .cmp-stages .badge { font-size: 10px; height: 20px; padding: 0 6px; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
+  .cmp-stages .demo-ribbon { display: none; }
+  .cmp-sync .row.wrap > .sp { display: none; }
+  .ltl { --lab: 52px; }
+
+  /* ---- library / capture */
+  .hero-main { padding: 18px; }
+  .hero-main .btn { width: 100%; }
+  .hero-stats { gap: 8px; }
+  .capture > aside { padding: 14px; }
+  .drop { padding: 24px 12px; }
+}
+@keyframes sheetIn { from { transform: translateY(30px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* landscape phone: the video gets less height, dock stays one row tall */
+@media (max-height: 500px) and (pointer: coarse) {
+  .session .stage-wrap { position: relative; top: 0; }
+  .m-sheet { max-height: 60vh; }
+}
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  /* marker flags stay compact but get a 44 px tall touch area */
+  .sm-flag::after, .sm-diamond::after { content: ''; position: absolute; inset: -10px -6px; }
+  .sm-diamond::after { inset: -8px; }
+  .m-sheet-h { padding-top: 6px; padding-bottom: 2px; }
+}
+
+/* v12: native selects / checkboxes / segmented controls on phones */
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .main select { min-height: 44px; font-size: 16px; max-width: 100%; }
+  .main label:has(> input[type=checkbox]) { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+  .main input[type=checkbox] { width: 22px; height: 22px; }
+  .seg { max-width: 100%; flex-wrap: wrap; }
+}
+
+/* v12: landscape phones — one-row dock (transport + tabs side by side) to leave room for the video */
+@media (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
+  :root, .app[data-route=compare], .app[data-route=session] { --dock-h: 80px; }
+  .m-dock { display: flex; align-items: center; gap: 8px; }
+  .m-dock > .transport.compact { flex: 1 1 55%; min-width: 0; }
+  .m-tabs { flex: 1 1 45%; margin-top: 0; }
+  .app[data-route=session] .header, .app[data-route=compare] .header { position: static; }
+}
+@media (max-width: 380px) {
+  /* 360px phones: drop "go to start" from the dock (the ruler / Release button cover it) so the speed picker fits */
+  .tp-row > button:first-child { display: none; }
+}
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  /* the "Record with your camera" card grows to fit its buttons instead of clipping them in a 16:9 box */
+  .cam:has(> .cam-empty) { aspect-ratio: auto; }
+  .cam > .cam-empty { position: static !important; }
+}

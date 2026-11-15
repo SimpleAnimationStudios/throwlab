@@ -5,6 +5,7 @@
  */
 import { Crosshair, Eraser, GripVertical, Minus, Plus, RotateCcw, SkipBack, SkipForward, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Analysis, PHASE_META, PhaseKey } from '../analysis/types';
 import {
   ITEM_ORDER, ItemKey, ItemStatus, MARK_META, MARK_ORDER, MarkKey, TimeSpan, autoValue, defaultSpanAt, effectiveTiming, frameOf, isPhaseKey,
@@ -25,6 +26,8 @@ export interface SequencePanelProps {
   /** Hit-test a screen point against the map. */
   hit: (x: number, y: number) => number | null;
   setPreview: (p: DropPreview | null) => void;
+  /** Phone: show Inventory / Selected in a bottom sheet instead of side cards. */
+  sheet?: { open: boolean; setOpen: (o: boolean) => void };
 }
 
 const sec = (t: number | null | undefined) => (t == null ? '—' : (t / 1000).toFixed(3));
@@ -49,23 +52,47 @@ export function SequencePanel(p: SequencePanelProps) {
     p.onSelect(k);
   };
 
+  const [sheetTab, setSheetTab] = useState<'blocks' | 'selected'>('blocks');
+  useEffect(() => { if (p.sheet?.open) setSheetTab(selected ? 'selected' : 'blocks'); }, [selected, p.sheet?.open]);
+  const chips = (g: (typeof PALETTE)[number]) => g.keys.map((k) => <PaletteChip key={k} k={k} status={eff.status[k]} {...p} onPlace={place} />);
+
   return (
     <>
-      <div className="card" data-testid="sm-inventory">
-        <div className="card-h"><h3>Inventory</h3><span className="faint" style={{ fontSize: 11 }}>drag onto the map · tap = at playhead</span></div>
-        <div className="card-b col" style={{ gap: 8 }}>
-          {PALETTE.map((g) => (
-            <div key={g.group} className="sm-pal-group">
-              <div className="sm-pal-h">{g.group}</div>
-              <div className="row wrap" style={{ gap: 6 }}>
-                {g.keys.map((k) => <PaletteChip key={k} k={k} status={eff.status[k]} {...p} onPlace={place} />)}
+      {!p.sheet && (
+        <div className="card" data-testid="sm-inventory">
+          <div className="card-h"><h3>Inventory</h3><span className="faint" style={{ fontSize: 11 }}>drag onto the map · tap = at playhead</span></div>
+          <div className="card-b col" style={{ gap: 8 }}>
+            {PALETTE.map((g) => (
+              <div key={g.group} className="sm-pal-group">
+                <div className="sm-pal-h">{g.group}</div>
+                <div className="row wrap" style={{ gap: 6 }}>{chips(g)}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {p.sheet?.open && createPortal(
+        <div className="m-sheet" data-testid="m-sheet" role="dialog" aria-label="Sequence Map blocks">
+          <div className="m-sheet-h">
+            <div className="seg" role="tablist">
+              <button role="tab" className={sheetTab === 'blocks' ? 'active' : ''} onClick={() => setSheetTab('blocks')}>Blocks</button>
+              <button role="tab" className={sheetTab === 'selected' ? 'active' : ''} onClick={() => setSheetTab('selected')} data-testid="sheet-selected">{selected ? itemLabel(selected) : 'Selected'}</button>
+            </div>
+            <span className="grow" />
+            <button className="btn ghost icon" aria-label="Close" onClick={() => p.sheet!.setOpen(false)}>×</button>
+          </div>
+          {sheetTab === 'blocks' ? (
+            <div className="m-sheet-b" data-testid="sm-inventory">
+              <div className="faint" style={{ fontSize: 12 }}>Drag up onto the map · tap = drop at playhead · swipe for more</div>
+              <div className="m-chips">
+                {PALETTE.map((g) => <div key={g.group} className="m-chip-group"><span className="sm-pal-h">{g.group}</span><div className="m-chip-row">{chips(g)}</div></div>)}
               </div>
             </div>
-          ))}
-        </div>
-      </div>
+          ) : <div className="m-sheet-b"><Inspector {...p} /></div>}
+        </div>, document.body,
+      )}
 
-      <Inspector {...p} />
+      {!(p.sheet?.open) && <Inspector {...p} />}
 
       <div className="card" data-testid="sm-list">
         <div className="card-h">
@@ -142,7 +169,7 @@ function PaletteChip({ a, k, status, hit, setPreview, onPlace, time, onSelect }:
         {itemLabel(k)}
         <span className={`sm-st ${status}`}>{status === 'manual' ? 'M' : status === 'auto' ? 'A' : status === 'removed' ? '×' : '+'}</span>
       </button>
-      {ghost && <div className={`sm-drag-ghost ${ghost.over ? 'over' : ''}`} style={{ left: ghost.x, top: ghost.y, ['--c' as string]: itemColor(k) }}>{itemLabel(k)}{ghost.over ? '' : ' — drop on the map'}</div>}
+      {ghost && createPortal(<div className={`sm-drag-ghost ${ghost.over ? 'over' : ''}`} style={{ left: ghost.x, top: ghost.y, ['--c' as string]: itemColor(k) }}>{itemLabel(k)}{ghost.over ? '' : ' — drop on the map'}</div>, document.body)}
     </>
   );
 }
